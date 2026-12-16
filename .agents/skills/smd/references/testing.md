@@ -42,10 +42,16 @@ class TicketTest {
 }
 ```
 
+Use command values for the facts gathered by the application service. Exercise the aggregate's decisions without setting up gateways.
+
 Other steps: `givenCommands(...)`, `expectNoEvents()`, `expectState(...)`, and `expectEventsSatisfying(...)` or `expectResultSatisfying(...)` for generated values. Configure
 collaborators, time, the principal, or the application's `EventSerializer` with `AggregateTestFixture.builder(Ticket.class)`.
 
 ### 12.2 Use case handlers
+
+For an application service, send the public command. Stub the queries that supply the facts and the commands that consume them. Cover the result
+and how the handler responds to missing facts or a rejected step. To prove several writes commit or roll back together, use an integration test
+with real dispatch and storage. Make a later command fail and check from a fresh transaction that earlier writes rolled back.
 
 ```java
 @EnableSMDStubs

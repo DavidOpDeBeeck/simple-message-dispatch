@@ -118,9 +118,10 @@ Rules:
 - Validate and throw before applying events. A thrown exception appends nothing.
 - Keep a private no-argument constructor for replay.
 - Use `@AggregateCommandHandler`, never `@CommandHandler`, inside an aggregate.
-- Command handlers may take collaborators as extra parameters, resolved as Spring beans, such as a driven port that checks something. Never write through a collaborator:
-  the aggregate's events are its only output.
-- A command sees the changes made to its aggregate earlier in the same transaction, such as by a `sync()` policy reacting to the creation event.
+- SMD can resolve extra collaborator parameters on aggregate command handlers from Spring. Keep the aggregate independent of gateways, storage and
+  external systems. An [application service](decisions.md#42-aggregate-or-plain-command-handler) gathers the facts and passes them as values in the command.
+  The aggregate enforces its own transitions. A domain rule takes values and returns a decision without dispatching messages.
+- A command sees the changes made to its aggregate earlier in the same transaction, including changes from an earlier nested command.
 - A concurrent change by another transaction fails with `ConcurrentAggregateChangeException` and rolls back. SMD does not retry it; map it to `409 Conflict` or send the
   command again.
 - The ID can come from the command instead of `UUID.randomUUID()` when a retried caller must create the aggregate only once, such as a policy on a durable dispatcher.

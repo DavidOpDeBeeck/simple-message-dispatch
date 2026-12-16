@@ -28,24 +28,29 @@ Each playbook lists the steps in order. Verify with the tests of [12](testing.md
 
 ### 11.2 Add a command to an aggregate
 
-1. Add the record in `drivingport.command` with `@TargetAggregateId` on the aggregate ID, unless it creates the aggregate.
+1. Choose [direct handling or preparation](decisions.md#42-aggregate-or-plain-command-handler). For direct handling, add a public command in
+   `drivingport.command`. For preparation, add the application service in [11.3](#113-add-a-plain-command-handler) and a distinct command in `domain.command`.
+   Put `@TargetAggregateId` on the aggregate command's ID unless it creates the aggregate.
 2. Add the event record in `drivingport.event`: add it to the subject's sealed interface and map its type name in the `StaticEventTypeResolver`.
 3. Add the `@AggregateCommandHandler` that validates and applies the event, and the `@EventSourcingHandler` that changes state.
 4. Add `AggregateTestFixture` tests: the event applied, the result, and each rejection.
 5. Update the projections that must show the change, then their integration tests.
-6. Add the driving adapter endpoint that sends the command and queries the result.
+6. Have the driving adapter send the public command and query the result if needed.
 
 ### 11.3 Add a plain command handler
 
 1. Add the command record in `drivingport.command`.
-2. Add or extend a driven port in `drivenport` and its adapter in `drivenadapter`.
-3. Add the `@CommandHandler` in `usecase`. Publish an event through `EventPublisher` when other parts care about the change.
-4. Test it with `@EnableSMDStubs` and an in-memory fake of the port.
+2. Add the application service in `usecase` with a `@CommandHandler` for that command. Inject the gateways it uses through its constructor.
+3. Gather the facts with queries. Use driven ports for storage and outside dependencies. If the handler changes local state directly, publish an event
+   when other parts need to know about the change.
+4. For changes owned by aggregates or other modules, send one or more commands through `CommandGateway`. Supply the facts each aggregate needs.
+   Return the result the caller needs.
+5. Test the public command with `@EnableSMDStubs`, stubbing its nested queries and commands. Fake any driven ports it uses.
 
 ### 11.4 Add a query or projection
 
 1. Add the query in `drivingport.query` and the DTO in `drivingport.transferobject`.
-2. Add a reader method to a driven port in `drivenport`.
+2. Read local storage through a driven port. Ask other modules through `QueryGateway`.
 3. When a new read model is needed, add a processing group: a constant and a delivery in `DrivenAdapterConfiguration` ([4.3](decisions.md#43-event-delivery)), a migration for its
    table, and a class in `drivenadapter.<name>` that handles the events and implements the port. Make it idempotent unless it is `sync()`.
 4. Add the `@QueryHandler` in `usecase`.

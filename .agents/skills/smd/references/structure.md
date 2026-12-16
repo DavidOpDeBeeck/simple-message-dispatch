@@ -15,16 +15,17 @@ https://github.com/DavidOpDeBeeck/simple-message-dispatch/tree/main/examples/tic
 ```text
 com.example.ticket
 ├── TicketApplication.java               imports every layer's configuration; no component scan of its own
-├── domain/                              aggregates, domain exceptions, domain values
+├── domain/                              aggregates, domain rules, exceptions and values
+│   └── command/                         internal aggregate commands when a use case prepares facts
 │   └── DomainConfiguration.java
 ├── drivingport/                         the application's public contract
 │   ├── command/                         Command records
 │   ├── query/                           Query records
 │   ├── event/                           Event records and a sealed interface per subject
 │   └── transferobject/                  DTO records returned by queries
-├── usecase/                             query handlers, plain command handlers, policies (event handlers that send commands)
+├── usecase/                             query handlers, application services, policies and process managers
 │   └── UseCaseConfiguration.java
-├── drivenport/                          interfaces the domain and use cases need: repositories, external systems
+├── drivenport/                          storage and external interfaces the use cases need
 ├── drivenadapter/                       implementations of driven ports; projections; external side effects
 │   ├── DrivenAdapterConfiguration.java
 │   ├── ticketview/                      one subpackage per processing group or adapter
@@ -39,12 +40,13 @@ com.example.ticket
 
 | Code                                                              | Package                                  |
 |-------------------------------------------------------------------|------------------------------------------|
-| `Command`, `Query`, `Event` records                               | `drivingport.command`, `.query`, `.event` |
+| Public `Command`, `Query`, `Event` records                         | `drivingport.command`, `.query`, `.event` |
+| Internal commands carrying facts to an aggregate                  | `domain.command`                         |
 | Query results, and the values they expose such as a status enum   | `drivingport.transferobject`             |
 | The `Principal` record and helpers that validate messages         | `drivingport`                            |
 | `@Aggregate` classes and the exceptions they throw                | `domain`                                 |
 | `@QueryHandler`                                                   | `usecase`                                |
-| `@CommandHandler` for state that is not an aggregate              | `usecase`                                |
+| `@CommandHandler` implementing an application service              | `usecase`                                |
 | `@EventHandler` that decides and sends commands (a policy)        | `usecase`                                |
 | Repository and external-system interfaces                         | `drivenport`                             |
 | JDBC repositories, projections (`@EventHandler` that write a read model) | `drivenadapter.<name>`            |
@@ -60,14 +62,19 @@ com.example.ticket
 | Package          | May depend on                                                                                     |
 |------------------|---------------------------------------------------------------------------------------------------|
 | `drivingport`    | Nothing else in the application                                                                   |
-| `domain`         | `drivingport`, `drivenport`                                                                       |
-| `usecase`        | `drivingport`, `drivenport`                                                                       |
+| `domain`         | `drivingport`                                                                                     |
+| `usecase`        | `drivingport`, `drivenport`, its own module's internal commands, domain values and rules            |
 | `drivenport`     | `drivingport`                                                                                     |
 | `drivenadapter`  | `drivenport`, `drivingport`, and its layer configuration's constants                              |
 | `drivingadapter` | `drivingport`, and `domain` only for exception types to map                                        |
 | `infrastructure` | Any layer, only for cross-cutting wiring                                                          |
 
 Nothing depends on `drivingadapter` or `drivenadapter`. Use cases reach aggregates by sending commands, never by calling them.
+
+In a modular application, repeat this structure per module. Across modules import only the other module's `drivingport`. Send its commands and queries
+through the gateways and subscribe to its events. A driven port is for storage or an outside dependency. Skip interfaces that just forward another module's
+messages. Keep internal commands out of the public API even when Java requires a public record across packages. Enforce the import boundary with a module
+or architecture test. SMD dispatches by message type and does not enforce package visibility between callers.
 
 ### 3.3 Configuration classes
 

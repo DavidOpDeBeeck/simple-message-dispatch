@@ -87,6 +87,17 @@ Each rule ends with its reason.
 - Never change a released event's shape or type name in place; version it ([10](references/stored-events.md#10-stored-events-type-names-and-evolution)). Stored events keep the shape they were
   written with.
 
+**Application design**
+
+- A module exposes commands, queries and events through its `drivingport`. Other modules send its commands and queries through SMD and react to its events.
+  Keep handler classes and internal commands inside the owning module.
+- When a command and the aggregate's state supply all the facts, let the aggregate handle that command directly.
+- When a use case needs more facts or coordinates several changes, its application service handles the public command with `@CommandHandler`.
+  It can send queries and one or more commands, including commands to different aggregates. Each command type has one handler. See [4.2](references/decisions.md#42-aggregate-or-plain-command-handler).
+- Aggregates enforce their rules from state and command values and apply events. Keep gateways, storage and external calls out of aggregates and domain rules.
+- A policy reacts to an event. A process manager also remembers the progress of a workflow across messages. Use [4.3](references/decisions.md#43-event-delivery)
+  to choose when its handlers run.
+
 **Handlers**
 
 - Handler methods are public, take exactly one message parameter, and may add the context parameters of [8.1](references/event-handlers.md#81-handler-parameters). SMD rejects other shapes at startup.
@@ -97,11 +108,8 @@ Each rule ends with its reason.
   outside the `@EnableSMD` packages is not found, and sending its message fails with `No command handler found` at dispatch, not at startup.
 - Exactly one handler per command or query type. Two handlers fail at startup, also when one takes a supertype of the other's message, and also a `@CommandHandler`
   next to an `@AggregateCommandHandler` for the same command.
-- Inject collaborators of plain handlers through the constructor, not as method parameters. Only aggregate command handlers take collaborator parameters.
-- One command changes at most one aggregate. To change another, let a policy react to the event and send a second command. Each aggregate then stays consistent on
-  its own, and the second change is retried on its own.
-- Do not send a command from a command handler. It runs in the same transaction and couples two changes. React to the event instead.
-- Command handlers may send queries, and aggregates may take collaborators that read.
+- Inject gateways and other collaborators of plain handlers through the constructor. SMD supports extra collaborator parameters on aggregate command handlers
+  ([7](references/messages-and-aggregates.md#7-event-sourced-aggregates)).
 - Read who acted from the `Principal` parameter, never from a payload field.
 - Let exceptions propagate. SMD uses them to roll back, to retry durable deliveries, and to report failures. Never catch and swallow inside a handler to make it pass.
 
@@ -114,18 +122,20 @@ Each rule ends with its reason.
   The event store serializes when the event is published, so its serialization errors surface at `publish`.
 - A command sees the changes made to its aggregate earlier in the same transaction, such as by a `sync()` policy reacting to the creation event.
 - Durable groups handle events later, in batches, each batch in its own transaction together with the group's progress.
-- Never start your own transaction around a gateway call to bundle several commands. One command is one unit of work.
+- A command handler can send several commands in sequence. Each nested send returns its result synchronously and shares the outer transaction.
+  Let failures propagate so earlier writes roll back. Returning a rejection value alone does not trigger rollback.
 
 ## 15. Checklist
 
 Before calling an SMD change done, confirm:
 
-- [ ] Every new message is a record in the right `drivingport` subpackage and validates itself.
+- [ ] Message records validate themselves. Public messages live in `drivingport` and internal aggregate commands stay within the module.
 - [ ] Every new event has a versioned type name in the `StaticEventTypeResolver`; no released event changed shape without a new version and an upcaster.
 - [ ] Every new processing group has a constant and an explicit delivery in its layer's configuration, chosen with [4.3](references/decisions.md#43-event-delivery).
 - [ ] Every handler on the event store or a durable dispatcher is idempotent.
-- [ ] No external call happens in a command handler or a `sync()` group.
-- [ ] Each command changes at most one aggregate, and who acted comes from the principal.
+- [ ] External side effects that depend on a commit run through durable delivery.
+- [ ] Each command type has one handler. Aggregates decide from supplied facts and their own state. The principal identifies who acted.
+- [ ] Commands that must commit together share a transaction. Work that needs an independent retry has its own delivery.
 - [ ] No processing group, dispatcher, route, or aggregate name was renamed without the steps of [11.9](references/playbooks.md#119-rename-or-remove-a-processing-group).
 - [ ] New SMD tables or schema changes are in a Flyway migration.
 - [ ] Tests cover the change at the boundary of [12](references/testing.md#12-testing), and the application's whole build passes, integration and
