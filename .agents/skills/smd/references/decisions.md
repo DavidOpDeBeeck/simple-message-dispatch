@@ -33,10 +33,33 @@
 | has a history that matters (audit, timeline, rebuildable projections)                | An `@Aggregate`                                                             |
 | can be changed by concurrent commands that must not silently overwrite each other    | An `@Aggregate`: concurrent changes fail with `ConcurrentAggregateChangeException` |
 | has no rules and no history worth keeping, such as a read position or a preference   | A `@CommandHandler` in `usecase` that writes through a driven port          |
-| is owned by another system                                                           | A `@CommandHandler` in `usecase` that calls a driven port                   |
+| belongs to another module                                                            | Ask it through its public queries and commands                              |
 
-Aggregates require `smd.event-store.enabled=true`. A plain command handler that changes state that matters to others publishes an event through an injected
-`EventPublisher`.
+Aggregates require `smd.event-store.enabled=true`. A plain command handler that changes state directly publishes an event through an injected
+`EventPublisher` when others need to know. An aggregate publishes its own changes by applying events.
+
+Before adding an application service for a lookup, ask when the fact becomes known and how long it holds.
+
+- If an earlier decision established the fact, record it in the event that confirms the decision. For example, if a ticket's response deadline is fixed
+  at assignment, store the agreed deadline with the assignment. A later escalation can use it even if the team's policy has changed. Record a new deadline
+  on reassignment if the rule calls for one.
+- If the rule depends on who is on call **now**, ask the team when handling the command. A stored copy of yesterday's roster cannot answer that question.
+- Rebuild state from events alone. Test the later decision by replaying the earlier event. When older streams lack a fact, plan their
+  [upgrade](stored-events.md#10-stored-events-type-names-and-evolution) explicitly. An upcaster cannot consult a live service to reconstruct history.
+
+Choose who handles each public command by looking at what the decision still needs.
+
+- **Direct command.** The ticket service's `ResolveTicketCommand` supplies the resolution. The ticket already knows whether it is assigned, so its
+  `@AggregateCommandHandler` can accept or reject the command directly.
+- **Application service.** Suppose assigning a ticket requires looking up the on-call team. An application service handles a public `AssignOnCallCommand` with
+  `@CommandHandler`, queries the team, then sends a distinct internal `AssignFromTeamCommand` with the ticket ID and eligible people. The ticket decides whether
+  assignment is allowed and applies its event. Callers need only the public command. A lookup can go stale, so enforce any guarantee that must hold at
+  write time where the data is owned.
+- **Several changes together.** A bulk assignment handler can send one command per ticket and use each result immediately. Each aggregate handles its
+  own command. All participate in the same transaction. For an all-or-nothing operation, propagate a failure so earlier assignments roll back too.
+- **A reaction to an event.** A policy can send another command when a ticket is assigned. Choose synchronous delivery for a reaction that must commit
+  with the assignment or durable delivery for a separate attempt after commit. When a workflow spans messages and needs to remember which steps finished,
+  implement a process manager with application-owned state and handlers. SMD supplies dispatch and delivery, while the application owns progress and recovery.
 
 ### 4.3 Event delivery
 
@@ -78,8 +101,8 @@ Rules:
 - Durable deliveries (event store and durable dispatcher) are **at least once**. Their handlers must be idempotent ([8.3](event-handlers.md#83-idempotency)).
 - Give every durable-dispatcher group its own dispatcher. A failing group then delays no other group.
 - Prefix dispatcher names with the application name: `ticket-service.customer-webhooks`. The name is stored in the database.
-- Never call an external system from a `sync()` group or a command handler. The call cannot roll back, happens before the commit, and fails the user's command when the
-  external system is down. Put it on a durable dispatcher.
+- An external lookup during preparation runs inside the command's transaction, including time spent waiting for a reply. Handle unavailable data explicitly.
+  For an external effect that must follow a successful commit, use a durable dispatcher. A database rollback cannot undo a sent email.
 - Never rely on `async().await()` for atomicity. A failure can roll back the publisher, but what the worker threads already did stays done.
 - Do not use `fireAndForget()` for anything that must happen. Prefer a durable dispatcher.
 - A read model that is queried right after the command that changed it must be `sync()`. With any other delivery the query can return stale data.
@@ -118,9 +141,9 @@ diagnostics. Never put business decisions in an interceptor. SMD already install
 | Do not                                                                   | Instead                                                                      |
 |--------------------------------------------------------------------------|------------------------------------------------------------------------------|
 | Put `userId` or `actor` in a command                                     | Read the `Principal` parameter                                               |
-| Call HTTP, email, or a model from a command handler or `sync()` group    | Handle the event in a group on a durable dispatcher                          |
-| Change two aggregates in one command                                     | One command, one aggregate; a policy sends the second command                |
-| Send a command from a command handler                                    | Publish the event and react in a policy                                      |
+| Send an email before the change it announces commits                     | Handle the event in a group on a durable dispatcher                          |
+| Inject a gateway or storage into an aggregate                            | Gather facts in an application service and send them in a command            |
+| Expose an internal command that lets callers bypass preparation          | Expose the public intent and keep the prepared command inside the module     |
 | Query a read model on the event store outlet right after the command     | Make that read model `sync()`, or accept and handle the lag                  |
 | Catch and log exceptions in a durable handler                            | Let them propagate so the event is retried                                   |
 | Write non-idempotent `INSERT`s in a durable projection                   | Key on the event's `MessageId` with `ON CONFLICT DO NOTHING`                 |
