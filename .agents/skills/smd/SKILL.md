@@ -92,7 +92,8 @@ Each rule ends with its reason.
 - A module exposes commands, queries and events through its `drivingport`. Other modules send its commands and queries through SMD and react to its events.
   Keep handler classes and internal commands inside the owning module.
 - When a command and the aggregate's state supply all the facts, let the aggregate handle that command directly.
-- When a use case needs more facts or coordinates several changes, its application service handles the public command with `@CommandHandler`.
+- Before adding a lookup, ask whether an earlier decision established the fact. Record it in that decision's event when later rules depend on it.
+- When a use case needs current information from elsewhere or coordinates several changes, its application service handles the public command with `@CommandHandler`.
   It can send queries and one or more commands, including commands to different aggregates. Each command type has one handler. See [4.2](references/decisions.md#42-aggregate-or-plain-command-handler).
 - Aggregates enforce their rules from state and command values and apply events. Keep gateways, storage and external calls out of aggregates and domain rules.
 - A policy reacts to an event. A process manager also remembers the progress of a workflow across messages. Use [4.3](references/decisions.md#43-event-delivery)

@@ -38,7 +38,16 @@
 Aggregates require `smd.event-store.enabled=true`. A plain command handler that changes state directly publishes an event through an injected
 `EventPublisher` when others need to know. An aggregate publishes its own changes by applying events.
 
-Choose who handles each public command by looking at what the decision needs.
+Before adding an application service for a lookup, ask when the fact becomes known and how long it holds.
+
+- If an earlier decision established the fact, record it in the event that confirms the decision. For example, if a ticket's response deadline is fixed
+  at assignment, store the agreed deadline with the assignment. A later escalation can use it even if the team's policy has changed. Record a new deadline
+  on reassignment if the rule calls for one.
+- If the rule depends on who is on call **now**, ask the team when handling the command. A stored copy of yesterday's roster cannot answer that question.
+- Rebuild state from events alone. Test the later decision by replaying the earlier event. When older streams lack a fact, plan their
+  [upgrade](stored-events.md#10-stored-events-type-names-and-evolution) explicitly. An upcaster cannot consult a live service to reconstruct history.
+
+Choose who handles each public command by looking at what the decision still needs.
 
 - **Direct command.** The ticket service's `ResolveTicketCommand` supplies the resolution. The ticket already knows whether it is assigned, so its
   `@AggregateCommandHandler` can accept or reject the command directly.
