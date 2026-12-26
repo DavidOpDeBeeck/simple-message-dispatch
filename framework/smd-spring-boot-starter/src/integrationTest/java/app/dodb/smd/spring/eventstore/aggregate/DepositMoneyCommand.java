@@ -5,5 +5,5 @@ import app.dodb.smd.api.command.Command;
 
 import java.util.UUID;
 
-public record DepositMoneyCommand(@TargetAggregateId UUID accountId, long amount) implements Command<Long> {
+public record DepositMoneyCommand(@TargetAggregateId UUID accountId, long amount) implements Command<UUID> {
 }

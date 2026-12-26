@@ -27,11 +27,15 @@ public class AggregateRepository<S extends Record> {
         return model;
     }
 
-    public <E extends Event> S create(Consumer<AggregateCreator<S, E>> creating) {
+    public <C extends Event, E extends Event> S create(Consumer<AggregateCreator<S, C, E>> creating) {
+        return this.<E>createWithContext(context -> creating.accept(context::create));
+    }
+
+    <E extends Event> S createWithContext(Consumer<CommandAggregateContext<S, E>> creating) {
         return persistence.transactionProvider().doInTransaction(() -> {
             var context = new CommandAggregateContext<S, E>(model, metadataFactory, null);
             try (context) {
-                creating.accept(context::create);
+                creating.accept(context);
             }
             return save(context, 0);
         });

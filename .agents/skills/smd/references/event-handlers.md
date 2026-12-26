@@ -20,7 +20,7 @@ Every handler takes exactly one message parameter and may add, at most once each
 | `Instant`                         | When the message was created                                                |
 | `@MetadataValue("key") String`    | A property or transient property, `null` when absent. Several are allowed   |
 
-Every `String` parameter must carry `@MetadataValue`. Aggregate command handlers take either `AggregateCreator<State, E>` or `AggregateContext<State, E>` and can take collaborators.
+Every `String` parameter must carry `@MetadataValue`. Aggregate command handlers take either `AggregateCreator<State, C, E>` or `AggregateContext<State, E>` and can take collaborators.
 
 ### 8.2 Templates
 

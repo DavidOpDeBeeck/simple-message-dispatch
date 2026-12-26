@@ -80,9 +80,19 @@ record AggregateCommandArguments<R, C extends Command<R>>(MessageArgumentBinder<
             throw new IllegalArgumentException("Expected %s with state %s on %s, found %s"
                 .formatted(context.getType().getSimpleName(), logClass(model.stateType()), logMethod(method), context.getParameterizedType()));
         }
-        if (type.getActualTypeArguments()[1] instanceof Class<?> events && events.isSealed()) {
-            model.validateEventType(events);
+        var types = type.getActualTypeArguments();
+        var changes = types[types.length - 1];
+        if (!(method.getGenericReturnType() instanceof ParameterizedType result)
+            || result.getRawType() != AggregateContext.class
+            || result.getActualTypeArguments()[0] != model.stateType()
+            || !result.getActualTypeArguments()[1].equals(changes)) {
+            throw new IllegalArgumentException("Invalid handler %s: expected return type AggregateContext<%s, %s>, found %s"
+                .formatted(logMethod(method), logClass(model.stateType()), changes.getTypeName(), method.getGenericReturnType().getTypeName()));
         }
+        if (context.getType() == AggregateCreator.class) {
+            model.validateEventType(types[1], true);
+        }
+        model.validateEventType(changes, false);
         return indices[0];
     }
 

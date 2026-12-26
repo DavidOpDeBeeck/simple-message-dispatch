@@ -2,6 +2,7 @@ package app.dodb.smd.aggregate.locator.duplicate;
 
 import app.dodb.smd.aggregate.Aggregate;
 import app.dodb.smd.aggregate.AggregateCommandHandler;
+import app.dodb.smd.aggregate.AggregateContext;
 import app.dodb.smd.aggregate.AggregateCreator;
 import app.dodb.smd.aggregate.AggregateEventHandler;
 import app.dodb.smd.aggregate.AggregateId;
@@ -16,8 +17,8 @@ import java.util.UUID;
 public class FirstDuplicateTicket {
 
     @AggregateCommandHandler
-    public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
-        creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
+    public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+        return creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
     }
 
     @AggregateState

@@ -4,8 +4,6 @@ import app.dodb.smd.api.command.Command;
 import app.dodb.smd.api.command.CommandMessage;
 import app.dodb.smd.api.event.Event;
 import app.dodb.smd.api.framework.ObjectCreator;
-import app.dodb.smd.api.utils.handlerstrategy.MessageReturnTypeStrategy;
-import app.dodb.smd.api.utils.handlerstrategy.ReturnTypeStrategy;
 import com.google.common.primitives.Primitives;
 
 import java.lang.reflect.InvocationTargetException;
@@ -50,22 +48,20 @@ record StaticAggregateCommandHandler<R, C extends Command<R>, S extends Record>(
                 throw new IllegalArgumentException("Invalid AggregateCreator handler %s: a creating command must not declare @TargetAggregateId: %s"
                     .formatted(logMethod(method), logClass(commandType)));
             }
-            new ReturnTypeStrategy(void.class).validate(method);
-            var resultType = resolveGenericType(commandType, Command.class);
-            var expected = idType instanceof Class<?> type ? Primitives.unwrap(type) : idType;
-            if (!haveSameBounds(expected, resultType)) {
-                throw new IllegalArgumentException("Invalid handler %s: a creating command must return the @AggregateId of type %s, found %s"
-                    .formatted(logMethod(method), logClass(idType), logClass(resultType)));
-            }
         } else {
             var accessor = target.orElseThrow(() -> new IllegalArgumentException(
                 "Invalid AggregateContext handler %s: the command must declare @TargetAggregateId: %s".formatted(logMethod(method), logClass(commandType))));
-            new MessageReturnTypeStrategy(Command.class).validate(method);
             var targetType = accessor.accessor().getGenericReturnType();
             if (!haveSameBounds(idType, targetType)) {
                 throw new IllegalArgumentException("Invalid handler %s: the @TargetAggregateId must have the type of the @AggregateId. Expected %s, found %s"
                     .formatted(logMethod(method), logClass(idType), logClass(targetType)));
             }
+        }
+        var resultType = resolveGenericType(commandType, Command.class);
+        var expected = idType instanceof Class<?> type ? Primitives.unwrap(type) : idType;
+        if (!haveSameBounds(expected, resultType)) {
+            throw new IllegalArgumentException("Invalid handler %s: command %s must return the @AggregateId of type %s, found %s"
+                .formatted(logMethod(method), logClass(commandType), logClass(idType), logClass(resultType)));
         }
         return new StaticAggregateCommandHandler<>(repository, method, commandType, target, AggregateCommandArguments.from(method, commandType, contextIndex, objectCreator));
     }
@@ -73,12 +69,20 @@ record StaticAggregateCommandHandler<R, C extends Command<R>, S extends Record>(
     @Override
     @SuppressWarnings("unchecked")
     public R handle(CommandMessage<R, C> commandMessage) {
+        S state;
         if (targetAggregateId.isEmpty()) {
-            var state = repository.create(creator -> invoke(arguments.toArguments(commandMessage, creator)));
-            return (R) repository.model().aggregateId(state);
+            state = repository.createWithContext(context -> {
+                AggregateCreator<S, Event, Event> creator = context::create;
+                invoke(commandMessage, creator, context);
+            });
+        } else {
+            var id = targetAggregateId.get().resolve(commandMessage.payload());
+            state = repository.update(id, context -> {
+                invoke(commandMessage, context, context);
+                return context.state();
+            });
         }
-        var id = targetAggregateId.get().resolve(commandMessage.payload());
-        return repository.<R, Event>update(id, context -> invoke(arguments.toArguments(commandMessage, context)));
+        return (R) repository.model().aggregateId(state);
     }
 
     @Override
@@ -86,10 +90,13 @@ record StaticAggregateCommandHandler<R, C extends Command<R>, S extends Record>(
         return "@AggregateCommandHandler " + logMethod(method);
     }
 
-    @SuppressWarnings("unchecked")
-    private R invoke(Object[] arguments) {
+    private void invoke(CommandMessage<R, C> command, Object parameter, AggregateContext<S, Event> context) {
         try {
-            return (R) method.invoke(null, arguments);
+            var result = method.invoke(null, arguments.toArguments(command, parameter));
+            if (result != context) {
+                throw new IllegalStateException("Expected %s to return the AggregateContext for this command, found %s"
+                    .formatted(logMethod(method), result == null ? "null" : "another context"));
+            }
         } catch (InvocationTargetException e) {
             throw rethrow(e.getCause());
         } catch (IllegalAccessException e) {

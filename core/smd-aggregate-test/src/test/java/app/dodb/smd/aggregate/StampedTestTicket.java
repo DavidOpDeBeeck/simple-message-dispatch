@@ -10,8 +10,8 @@ import java.util.UUID;
 public class StampedTestTicket {
 
     @AggregateCommandHandler
-    public static void handle(OpenTestTicketCommand command, Instant openedAt, Principal openedBy, AggregateCreator<State, Event> creator) {
-        creator.create(new TestTicketStampedEvent(command.ticketId(), openedAt, openedBy));
+    public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, Instant openedAt, Principal openedBy, AggregateCreator<State, TestTicketStampedEvent, Event> creator) {
+        return creator.create(new TestTicketStampedEvent(command.ticketId(), openedAt, openedBy));
     }
 
     @AggregateState

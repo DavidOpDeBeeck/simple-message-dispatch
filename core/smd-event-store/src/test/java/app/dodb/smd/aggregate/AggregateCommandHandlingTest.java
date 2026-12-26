@@ -104,11 +104,44 @@ class AggregateCommandHandlingTest {
     }
 
     @Test
-    void from_creationHandlerReturningValue_failsDuringDiscovery() {
+    void from_creationHandlerReturningId_failsDuringDiscovery() {
         assertThatThrownBy(() -> commandBus(ReturningCreator.class))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("return type mismatch")
+            .hasMessageContaining("expected return type AggregateContext")
             .hasMessageContaining(ReturningCreator.class.getName() + "#handle");
+    }
+
+    @Test
+    void from_creationEventWithInstanceTransition_rejectsHandler() {
+        assertThatThrownBy(() -> commandBus(WrongCreationEvent.class))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("static creation")
+            .hasMessageContaining(TestTicketAssignedEvent.class.getName());
+    }
+
+    @Test
+    void from_changeEventWithStaticTransition_rejectsHandler() {
+        assertThatThrownBy(() -> commandBus(WrongChangeEvent.class))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("instance update")
+            .hasMessageContaining(TestTicketOpenedEvent.class.getName());
+    }
+
+    @Test
+    void from_returnContextWithDifferentEventType_rejectsHandler() {
+        assertThatThrownBy(() -> commandBus(MismatchedReturn.class))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("expected return type AggregateContext")
+            .hasMessageContaining(TestTicketAssignedEvent.class.getName())
+            .hasMessageContaining(MismatchedReturn.class.getName());
+    }
+
+    @Test
+    void from_updatingCommandNotReturningAggregateId_rejectsHandler() {
+        assertThatThrownBy(() -> commandBus(WrongUpdateId.class))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must return the @AggregateId")
+            .hasMessageContaining(DescribeById.class.getName());
     }
 
     @Test
@@ -201,7 +234,7 @@ class AggregateCommandHandlingTest {
     @Test
     void create_creatorUsedAfterHandler_failsWithoutPublishingMoreEvents() {
         var tickets = aggregates().repository(TestTicket.class, TestTicket.State.class);
-        var retained = new AtomicReference<AggregateCreator<TestTicket.State, Event>>();
+        var retained = new AtomicReference<AggregateCreator<TestTicket.State, Event, Event>>();
         tickets.create(creator -> {
             retained.set(creator);
             creator.create(new TestTicketOpenedEvent(TICKET_ID, "Title"));
@@ -294,12 +327,42 @@ class AggregateCommandHandlingTest {
     }
 
     @Test
+    void send_handlerReturnsOtherContext_rejectsBeforePublishingOrSaving() {
+        var bus = commandBus(OtherContext.class);
+        bus.send(new OpenTestTicketCommand(TICKET_ID, "Title"));
+        var tickets = aggregates().repository(OtherContext.class, OtherContext.State.class);
+        var previous = tickets.update(TICKET_ID, context -> context);
+
+        assertThatThrownBy(() -> bus.send(new ReturnPrevious(TICKET_ID, previous)))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("another context")
+            .hasMessageContaining(OtherContext.class.getName());
+
+        assertThat(stream(TICKET_ID)).containsExactly(new TestTicketOpenedEvent(TICKET_ID, "Title"));
+        assertThat(projection.events()).hasSize(1);
+    }
+
+    @Test
+    void update_laterEventFails_discardsEntireBatch() {
+        var tickets = aggregates().repository(TestTicket.class, TestTicket.State.class);
+        commandBus.send(new OpenTestTicketCommand(TICKET_ID, "Title"));
+
+        assertThatThrownBy(() -> tickets.update(TICKET_ID, ticket -> ticket.apply(
+            new TestTicketAssignedEvent(TICKET_ID, "alice"), new TestOrderPlacedEvent(ORDER_ID))))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Missing @AggregateEventHandler");
+
+        assertThat(stream(TICKET_ID)).containsExactly(new TestTicketOpenedEvent(TICKET_ID, "Title"));
+        assertThat(projection.events()).hasSize(1);
+    }
+
+    @Test
     void send_creatingHandlerApplyingNoEvents_failsAndStoresNothing() {
         var eventlessCommandBus = commandBus(EventlessAggregate.class);
 
         assertThatThrownBy(() -> eventlessCommandBus.send(new OpenTestTicketCommand(TICKET_ID, "Cannot sign in")))
             .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("no events were applied")
+            .hasMessageContaining("return the AggregateContext for this command, found null")
             .hasMessageContaining(EventlessAggregate.class.getName());
 
         assertThat(eventStorage.events()).isEmpty();
@@ -318,12 +381,12 @@ class AggregateCommandHandlingTest {
     }
 
     @Test
-    void send_applyingEvent_updatesAggregateStateImmediately() {
+    void send_updatingCommand_returnsAggregateId() {
         commandBus.send(new OpenTestTicketCommand(TICKET_ID, "Cannot sign in"));
 
-        String assignee = commandBus.send(new AssignTestTicketCommand(TICKET_ID, "alice"));
+        var id = commandBus.send(new AssignTestTicketCommand(TICKET_ID, "alice"));
 
-        assertThat(assignee).isEqualTo("alice");
+        assertThat(id).isEqualTo(TICKET_ID);
     }
 
     @Test
@@ -331,11 +394,14 @@ class AggregateCommandHandlingTest {
         var observedCommandBus = commandBus(ObservedTicket.class);
         observedCommandBus.send(new OpenTestTicketCommand(TICKET_ID, "Cannot sign in"));
 
-        String applied = observedCommandBus.send(new AssignTestTicketCommand(TICKET_ID, "alice"));
+        var tickets = aggregates().repository(ObservedTicket.class, ObservedTicket.State.class);
+        String applied = tickets.update(TICKET_ID, ticket ->
+            ObservedTicket.handle(new AssignTestTicketCommand(TICKET_ID, "alice"), ticket).state().lastApplied());
 
         var stored = storedMessages(TICKET_ID).getLast();
         assertThat(applied).isEqualTo(stored.messageId() + "@" + stored.metadata().timestamp());
-        assertThat(observedCommandBus.send(new ObserveTestTicketCommand(TICKET_ID))).isEqualTo(applied);
+        String replayed = tickets.update(TICKET_ID, ticket -> ticket.state().lastApplied());
+        assertThat(replayed).isEqualTo(applied);
     }
 
     @Test
@@ -343,7 +409,8 @@ class AggregateCommandHandlingTest {
         var orderedCommandBus = commandBus(OrderedTicket.class);
         orderedCommandBus.send(new OpenTestTicketCommand(TICKET_ID, "Cannot sign in"));
 
-        String applied = orderedCommandBus.send(new ObserveTestTicketCommand(TICKET_ID));
+        String applied = aggregates().repository(OrderedTicket.class, OrderedTicket.State.class)
+            .update(TICKET_ID, ticket -> ticket.state().applied());
 
         assertThat(applied).isEqualTo("opened, any");
     }
@@ -353,9 +420,9 @@ class AggregateCommandHandlingTest {
         var collaboratingCommandBus = commandBus(CollaboratingTicket.class);
         collaboratingCommandBus.send(new OpenTestTicketCommand(TICKET_ID, "Cannot sign in"));
 
-        String assignee = collaboratingCommandBus.send(new AssignTestTicketCommand(TICKET_ID, "alice"));
+        var id = collaboratingCommandBus.send(new AssignTestTicketCommand(TICKET_ID, "alice"));
 
-        assertThat(assignee).isEqualTo("ALICE");
+        assertThat(id).isEqualTo(TICKET_ID);
         assertThat(stream(TICKET_ID)).containsExactly(
             new TestTicketOpenedEvent(TICKET_ID, "CANNOT SIGN IN"),
             new TestTicketAssignedEvent(TICKET_ID, "ALICE")
@@ -549,9 +616,9 @@ class AggregateCommandHandlingTest {
     @Test
     void update_outsideCommandHandling_appliesEventsToReplayedAggregate() {
         var repository = aggregates().repository(TestTicket.class, TestTicket.State.class);
-        var created = repository.create(creator -> TestTicket.handle(new OpenTestTicketCommand(TICKET_ID, "Cannot sign in"), creator));
+        var created = repository.<TestTicketOpenedEvent, Event>create(creator -> TestTicket.handle(new OpenTestTicketCommand(TICKET_ID, "Cannot sign in"), creator));
 
-        String assignee = repository.update(created.ticketId(), context -> TestTicket.handle(new AssignTestTicketCommand(TICKET_ID, "alice"), context));
+        String assignee = repository.update(created.ticketId(), context -> TestTicket.handle(new AssignTestTicketCommand(TICKET_ID, "alice"), context).state().assignee());
 
         assertThat(assignee).isEqualTo("alice");
         assertThat(stream(TICKET_ID)).containsExactly(
@@ -668,17 +735,17 @@ class AggregateCommandHandlingTest {
 
         assertThatThrownBy(() -> AnnotatedAggregateCommandHandler.from(repository, objectCreator))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("a creating command must return the @AggregateId")
+            .hasMessageContaining("must return the @AggregateId")
             .hasMessageContaining(AggregateWithWrongCreationResult.class.getName());
     }
 
     @Test
-    void from_updatingHandlerWithOtherReturnTypeThanCommand_fails() {
+    void from_updatingHandlerReturningString_fails() {
         var repository = aggregates().repository(AggregateWithWrongUpdateResult.class);
 
         assertThatThrownBy(() -> AnnotatedAggregateCommandHandler.from(repository, objectCreator))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageStartingWith("Invalid handler: return type mismatch.")
+            .hasMessageContaining("expected return type AggregateContext")
             .hasMessageContaining(AggregateWithWrongUpdateResult.class.getName());
     }
 
@@ -756,7 +823,7 @@ class AggregateCommandHandlingTest {
     static class RejectedTicket {
 
         @AggregateCommandHandler
-        public static void handle(RejectTicketCommand command, AggregateCreator<State, Event> creator) {
+        public static AggregateContext<State, Event> handle(RejectTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
             creator.create(new TestTicketOpenedEvent(command.ticketId(), "Title"));
             throw command.failure();
         }
@@ -771,11 +838,124 @@ class AggregateCommandHandlingTest {
         }
     }
 
+    record ReturnPrevious(@TargetAggregateId UUID ticketId, AggregateContext<OtherContext.State, Event> previous) implements Command<UUID> {
+    }
+
+    @Aggregate("test-ticket")
+    static class OtherContext {
+
+        @AggregateCommandHandler
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
+        }
+
+        @AggregateCommandHandler
+        public static AggregateContext<State, Event> handle(ReturnPrevious command, AggregateContext<State, Event> ticket) {
+            ticket.apply(new TestTicketAssignedEvent(command.ticketId(), "alice"));
+            return command.previous();
+        }
+
+        @AggregateState
+        record State(@AggregateId UUID id) {
+
+            @AggregateEventHandler
+            static State on(TestTicketOpenedEvent event) {
+                return new State(event.ticketId());
+            }
+
+            @AggregateEventHandler
+            State on(TestTicketAssignedEvent event) {
+                return this;
+            }
+        }
+    }
+
+    record DescribeById(@TargetAggregateId UUID ticketId) implements Command<String> {
+    }
+
+    @Aggregate("test-ticket")
+    static class WrongCreationEvent {
+
+        @AggregateCommandHandler
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketAssignedEvent, Event> creator) {
+            return null;
+        }
+
+        @AggregateState
+        record State(@AggregateId UUID id) {
+
+            @AggregateEventHandler
+            static State on(TestTicketOpenedEvent event) {
+                return new State(event.ticketId());
+            }
+
+            @AggregateEventHandler
+            State on(TestTicketAssignedEvent event) {
+                return this;
+            }
+        }
+    }
+
+    @Aggregate("test-ticket")
+    static class WrongChangeEvent {
+
+        @AggregateCommandHandler
+        public static AggregateContext<State, TestTicketOpenedEvent> handle(AssignTestTicketCommand command, AggregateContext<State, TestTicketOpenedEvent> ticket) {
+            return null;
+        }
+
+        @AggregateState
+        record State(@AggregateId UUID id) {
+
+            @AggregateEventHandler
+            static State on(TestTicketOpenedEvent event) {
+                return new State(event.ticketId());
+            }
+        }
+    }
+
+    @Aggregate("test-ticket")
+    static class MismatchedReturn {
+
+        @AggregateCommandHandler
+        public static AggregateContext<State, Event> handle(AssignTestTicketCommand command, AggregateContext<State, TestTicketAssignedEvent> ticket) {
+            return null;
+        }
+
+        @AggregateState
+        record State(@AggregateId UUID id) {
+
+            @AggregateEventHandler
+            static State on(TestTicketOpenedEvent event) {
+                return new State(event.ticketId());
+            }
+        }
+    }
+
+    @Aggregate("test-ticket")
+    static class WrongUpdateId {
+
+        @AggregateCommandHandler
+        public static AggregateContext<State, Event> handle(DescribeById command, AggregateContext<State, Event> ticket) {
+            return null;
+        }
+
+        @AggregateState
+        record State(@AggregateId UUID id) {
+
+            @AggregateEventHandler
+            static State on(TestTicketOpenedEvent event) {
+                return new State(event.ticketId());
+            }
+        }
+    }
+
     @Aggregate("wrong-context")
     static class WrongContext {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<TestTicket.State, Event> creator) {
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<TestTicket.State, TestTicketOpenedEvent, Event> creator) {
+            return null;
         }
 
         @AggregateState
@@ -788,10 +968,10 @@ class AggregateCommandHandlingTest {
         }
     }
 
-    sealed interface Lifecycle extends Event permits Opened, Closed {
+    sealed interface Lifecycle extends Event permits Closed {
     }
 
-    record Opened(UUID id) implements Lifecycle {
+    record Opened(UUID id) implements Event {
     }
 
     record Closed() implements Lifecycle {
@@ -801,8 +981,8 @@ class AggregateCommandHandlingTest {
     static class MissingTransition {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Lifecycle> creator) {
-            creator.create(new Opened(command.ticketId()));
+        public static AggregateContext<State, Lifecycle> handle(OpenTestTicketCommand command, AggregateCreator<State, Opened, Lifecycle> creator) {
+            return creator.create(new Opened(command.ticketId()));
         }
 
         @AggregateState
@@ -819,18 +999,13 @@ class AggregateCommandHandlingTest {
     public static class ObservedTicket {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
-            creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
         }
 
         @AggregateCommandHandler
-        public static String handle(AssignTestTicketCommand command, AggregateContext<State, Event> ticket) {
-            return ticket.apply(new TestTicketAssignedEvent(command.ticketId(), command.assignee())).lastApplied();
-        }
-
-        @AggregateCommandHandler
-        public static String handle(ObserveTestTicketCommand command, AggregateContext<State, Event> ticket) {
-            return ticket.state().lastApplied();
+        public static AggregateContext<State, Event> handle(AssignTestTicketCommand command, AggregateContext<State, Event> ticket) {
+            return ticket.apply(new TestTicketAssignedEvent(command.ticketId(), command.assignee()));
         }
 
         @AggregateState
@@ -867,19 +1042,19 @@ class AggregateCommandHandlingTest {
     public static class TestOrder {
 
         @AggregateCommandHandler
-        public static void handle(PlaceTestOrderCommand command, AggregateCreator<State, Event> creator) {
-            creator.create(new TestOrderPlacedEvent(command.orderId()));
+        public static AggregateContext<State, Event> handle(PlaceTestOrderCommand command, AggregateCreator<State, TestOrderPlacedEvent, Event> creator) {
+            return creator.create(new TestOrderPlacedEvent(command.orderId()));
         }
 
         @AggregateCommandHandler
-        public static void handle(PlaceConfirmedOrderCommand command, AggregateCreator<State, Event> creator) {
+        public static AggregateContext<State, Event> handle(PlaceConfirmedOrderCommand command, AggregateCreator<State, TestOrderPlacedEvent, Event> creator) {
             var order = creator.create(new TestOrderPlacedEvent(command.orderId()));
-            order.apply(new TestOrderConfirmedEvent(order.state().orderId()));
+            return order.apply(new TestOrderConfirmedEvent(order.state().orderId()));
         }
 
         @AggregateCommandHandler
-        public static UUID handle(ConfirmTestOrderCommand command, AggregateContext<State, Event> order) {
-            return order.apply(new TestOrderConfirmedEvent(order.state().orderId())).orderId();
+        public static AggregateContext<State, Event> handle(ConfirmTestOrderCommand command, AggregateContext<State, Event> order) {
+            return order.apply(new TestOrderConfirmedEvent(order.state().orderId()));
         }
 
         @AggregateState
@@ -920,9 +1095,6 @@ class AggregateCommandHandlingTest {
         }
     }
 
-    public record ObserveTestTicketCommand(@TargetAggregateId UUID ticketId) implements Command<String> {
-    }
-
     public interface TitleFormatter {
 
         String format(String value);
@@ -952,13 +1124,13 @@ class AggregateCommandHandlingTest {
     public static class CollaboratingTicket {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, TitleFormatter formatter, AggregateCreator<State, Event> creator) {
-            creator.create(new TestTicketOpenedEvent(command.ticketId(), formatter.format(command.title())));
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, TitleFormatter formatter, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return creator.create(new TestTicketOpenedEvent(command.ticketId(), formatter.format(command.title())));
         }
 
         @AggregateCommandHandler
-        public static String handle(AssignTestTicketCommand command, TitleFormatter formatter, AggregateContext<State, Event> ticket) {
-            return ticket.apply(new TestTicketAssignedEvent(command.ticketId(), formatter.format(command.assignee()))).assignee();
+        public static AggregateContext<State, Event> handle(AssignTestTicketCommand command, TitleFormatter formatter, AggregateContext<State, Event> ticket) {
+            return ticket.apply(new TestTicketAssignedEvent(command.ticketId(), formatter.format(command.assignee())));
         }
 
         @AggregateState
@@ -980,13 +1152,8 @@ class AggregateCommandHandlingTest {
     public static class OrderedTicket {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
-            creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
-        }
-
-        @AggregateCommandHandler
-        public static String handle(ObserveTestTicketCommand command, AggregateContext<State, Event> ticket) {
-            return ticket.state().applied();
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
         }
 
         @AggregateState
@@ -1068,8 +1235,8 @@ class AggregateCommandHandlingTest {
     public static class AggregateWithWrongUpdateResult {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
-            creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
         }
 
         @AggregateCommandHandler
@@ -1109,8 +1276,8 @@ class AggregateCommandHandlingTest {
     public static class AggregateWithoutCreatingHandler {
 
         @AggregateCommandHandler
-        public static UUID handle(ResolveTestTicketCommand command, AggregateContext<State, Event> ticket) {
-            return command.ticketId();
+        public static AggregateContext<State, Event> handle(ResolveTestTicketCommand command, AggregateContext<State, Event> ticket) {
+            return ticket;
         }
 
         @AggregateState
@@ -1127,13 +1294,13 @@ class AggregateCommandHandlingTest {
     public static class AggregateWithUntargetedCommand {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
-            creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
         }
 
         @AggregateCommandHandler
-        public static UUID handle(ReopenTestTicketCommand command, AggregateContext<State, Event> ticket) {
-            return TICKET_ID;
+        public static AggregateContext<State, Event> handle(ReopenTestTicketCommand command, AggregateContext<State, Event> ticket) {
+            return ticket;
         }
 
         @AggregateState
@@ -1167,7 +1334,8 @@ class AggregateCommandHandlingTest {
     static class BothContexts {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator, AggregateContext<State, Event> ticket) {
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator, AggregateContext<State, Event> ticket) {
+            return null;
         }
 
         @AggregateState
@@ -1184,7 +1352,10 @@ class AggregateCommandHandlingTest {
     static class DuplicateCreator {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> first, AggregateCreator<State, Event> second) {
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command,
+                                                            AggregateCreator<State, TestTicketOpenedEvent, Event> first,
+                                                            AggregateCreator<State, TestTicketOpenedEvent, Event> second) {
+            return null;
         }
 
         @AggregateState
@@ -1201,7 +1372,7 @@ class AggregateCommandHandlingTest {
     static class ReturningCreator {
 
         @AggregateCommandHandler
-        public static UUID handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
+        public static UUID handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
             return command.ticketId();
         }
 
@@ -1219,7 +1390,8 @@ class AggregateCommandHandlingTest {
     public static class AggregateWithTargetedCreation {
 
         @AggregateCommandHandler
-        public static void handle(ResolveTestTicketCommand command, AggregateCreator<State, Event> creator) {
+        public static AggregateContext<State, Event> handle(ResolveTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return null;
         }
 
         @AggregateState
@@ -1236,7 +1408,8 @@ class AggregateCommandHandlingTest {
     public static class AggregateWithWrongCreationResult {
 
         @AggregateCommandHandler
-        public static void handle(DescribeTestTicketCommand command, AggregateCreator<State, Event> creator) {
+        public static AggregateContext<State, Event> handle(DescribeTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return null;
         }
 
         @AggregateState
@@ -1256,7 +1429,8 @@ class AggregateCommandHandlingTest {
     public static class EventlessAggregate {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return null;
         }
 
         @AggregateState
@@ -1273,8 +1447,8 @@ class AggregateCommandHandlingTest {
     public static class AggregateNotAssigningId {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
-            creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
         }
 
         @AggregateState
@@ -1294,13 +1468,13 @@ class AggregateCommandHandlingTest {
     public static class AggregateWithInstanceUpdatingHandler {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
-            creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
         }
 
         @AggregateCommandHandler
-        public String handle(AssignTestTicketCommand command, AggregateContext<State, Event> ticket) {
-            return command.assignee();
+        public AggregateContext<State, Event> handle(AssignTestTicketCommand command, AggregateContext<State, Event> ticket) {
+            return ticket;
         }
 
         @AggregateState
@@ -1317,13 +1491,13 @@ class AggregateCommandHandlingTest {
     public static class AggregateWithMistypedTargetAggregateId {
 
         @AggregateCommandHandler
-        public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
-            creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
+        public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+            return creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
         }
 
         @AggregateCommandHandler
-        public static UUID handle(ReopenTestTicketByNameCommand command, AggregateContext<State, Event> ticket) {
-            return TICKET_ID;
+        public static AggregateContext<State, Event> handle(ReopenTestTicketByNameCommand command, AggregateContext<State, Event> ticket) {
+            return ticket;
         }
 
         @AggregateState

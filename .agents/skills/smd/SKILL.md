@@ -91,7 +91,8 @@ Each rule ends with its reason.
 
 - Handler methods are public, take exactly one message parameter, and may add the context parameters of [8.1](references/event-handlers.md#81-handler-parameters). SMD rejects other shapes at startup.
 - Handler classes are public too. Startup does not check the class, and a package-private handler class fails at its first dispatch with `IllegalAccessException`.
-- Command and query handlers return exactly the message's result type `R`; event handlers return `void`. A boxed `R` must be returned as its primitive: a handler of
+- Aggregate command handlers return their own `AggregateContext<State, Change>`, and the command bus returns the aggregate ID. Aggregate event handlers return the state record.
+- Ordinary command and query handlers return the message's result type `R`. Ordinary event handlers return `void`. For boxed results, use the primitive type. A handler of
   `Command<Integer>` returns `int`, of `Command<Boolean>` returns `boolean`, and of `Command<Void>` returns `void`. Startup validation compares them.
 - Handler classes are Spring beans (`@Component`, `@Repository`, or `@Bean`) inside an `@EnableSMD` layer. Aggregates are the exception: they are not beans. A handler
   outside the `@EnableSMD` packages is not found, and sending its message fails with `No command handler found` at dispatch, not at startup.

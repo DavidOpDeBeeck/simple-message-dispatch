@@ -11,7 +11,8 @@ import app.dodb.smd.ticket.drivingport.command.AssignTicketCommand;
 import app.dodb.smd.ticket.drivingport.command.OpenTicketCommand;
 import app.dodb.smd.ticket.drivingport.command.ResolveTicketCommand;
 import app.dodb.smd.ticket.drivingport.event.TicketAssignedEvent;
-import app.dodb.smd.ticket.drivingport.event.TicketEvent;
+import app.dodb.smd.ticket.drivingport.event.TicketEvent.Change;
+import app.dodb.smd.ticket.drivingport.event.TicketEvent.Creation;
 import app.dodb.smd.ticket.drivingport.event.TicketOpenedEvent;
 import app.dodb.smd.ticket.drivingport.event.TicketResolvedEvent;
 import app.dodb.smd.ticket.drivingport.transferobject.TicketStatus;
@@ -27,22 +28,22 @@ import static java.util.Objects.requireNonNull;
 public class Ticket {
 
     @AggregateCommandHandler
-    public static void handle(OpenTicketCommand command, AggregateCreator<State, TicketEvent> creator) {
-        creator.create(new TicketOpenedEvent(UUID.randomUUID(), command.title(), command.description()));
+    public static AggregateContext<State, Change> handle(OpenTicketCommand command, AggregateCreator<State, Creation, Change> creator) {
+        return creator.create(new TicketOpenedEvent(UUID.randomUUID(), command.title(), command.description()));
     }
 
     @AggregateCommandHandler
-    public static UUID handle(AssignTicketCommand command, AggregateContext<State, TicketEvent> ticket) {
+    public static AggregateContext<State, Change> handle(AssignTicketCommand command, AggregateContext<State, Change> ticket) {
         var state = ticket.state();
         state.requireStatus(OPEN, "assign");
-        return ticket.apply(new TicketAssignedEvent(state.ticketId(), command.assignee())).ticketId();
+        return ticket.apply(new TicketAssignedEvent(state.ticketId(), command.assignee()));
     }
 
     @AggregateCommandHandler
-    public static UUID handle(ResolveTicketCommand command, AggregateContext<State, TicketEvent> ticket) {
+    public static AggregateContext<State, Change> handle(ResolveTicketCommand command, AggregateContext<State, Change> ticket) {
         var state = ticket.state();
         state.requireStatus(ASSIGNED, "resolve");
-        return ticket.apply(new TicketResolvedEvent(state.ticketId(), command.resolution())).ticketId();
+        return ticket.apply(new TicketResolvedEvent(state.ticketId(), command.resolution()));
     }
 
     @AggregateState

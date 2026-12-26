@@ -6,5 +6,8 @@ public interface AggregateContext<S extends Record, E extends Event> {
 
     S state();
 
-    S apply(E event);
+    AggregateContext<S, E> apply(E event);
+
+    @SuppressWarnings("unchecked")
+    AggregateContext<S, E> apply(E first, E... remaining);
 }

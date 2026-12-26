@@ -61,7 +61,7 @@ class StateStoredAggregateIntegrationTest {
 
             assertThat(id).isEqualTo(ID);
             assertThat(context.getBeansOfType(EventStore.class)).isEmpty();
-            assertThat(gateway.send(new DepositMoneyCommand(ID, 2))).isEqualTo(42L);
+            assertThat(gateway.send(new DepositMoneyCommand(ID, 2))).isEqualTo(ID);
             assertThat(context.getBean(AggregateStateStore.class).load(ACCOUNT, BankAccount.State.class))
                 .contains(new AggregateStateStore.StoredState<>(new BankAccount.State(ID, 42), 3));
         }
@@ -106,7 +106,9 @@ class StateStoredAggregateIntegrationTest {
                 return account.apply(new MoneyDepositedEvent(ID, 10));
             })).isInstanceOfSatisfying(ConcurrentAggregateChangeException.class, failure -> assertThat(failure.expectedVersion()).isEqualTo(1));
 
-            assertThat(gateway.send(new DepositMoneyCommand(ID, 2))).isEqualTo(42L);
+            assertThat(gateway.send(new DepositMoneyCommand(ID, 2))).isEqualTo(ID);
+            assertThat(context.getBean(AggregateStateStore.class).load(ACCOUNT, BankAccount.State.class))
+                .contains(new AggregateStateStore.StoredState<>(new BankAccount.State(ID, 42), 3));
         }
     }
 
@@ -116,10 +118,7 @@ class StateStoredAggregateIntegrationTest {
             var accounts = context.getBean(Aggregates.class).repository(BankAccount.class, BankAccount.State.class);
             context.getBean(CommandGateway.class).send(new OpenBankAccountCommand(ID));
 
-            accounts.update(ID, account -> {
-                account.apply(new MoneyDepositedEvent(ID, 40));
-                return account.apply(new MoneyDepositedEvent(ID, 2));
-            });
+            accounts.update(ID, account -> account.apply(new MoneyDepositedEvent(ID, 40), new MoneyDepositedEvent(ID, 2)));
 
             var balance = accounts.update(ID, account -> account.state().balance());
             assertThat(balance).isEqualTo(42);
@@ -140,8 +139,11 @@ class StateStoredAggregateIntegrationTest {
             gateway.send(new OpenBankAccountCommand(ID));
             gateway.send(new OpenAuditedAccountCommand(ID));
 
-            long balance = gateway.send(new DepositMoneyCommand(ID, 42));
+            var id = gateway.send(new DepositMoneyCommand(ID, 42));
 
+            assertThat(id).isEqualTo(ID);
+            long balance = fixture.bean(Aggregates.class).repository(BankAccount.class, BankAccount.State.class)
+                .update(ID, account -> account.state().balance());
             assertThat(balance).isEqualTo(42);
             assertThat(fixture.storedEvents()).extracting(StoredEvent::subject, StoredEvent::subjectVersion)
                 .containsExactly(
