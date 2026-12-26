@@ -145,6 +145,9 @@ public class Ticket {
 - Long streams can use `spec.aggregate(Ticket.class).eventSourced(events, Snapshots.in(snapshots).every(100))`. The same option works on `anyAggregate()`.
   Apply `db/smd/snapshot-schema.sql` from `smd-event-store`. Use `new PostgresSnapshotStore(connections, mapper, 1)` from `app.dodb.smd.eventstore.storage.postgres`
   with Jackson 3 and the event store's connection provider. Snapshot writes join the append transaction. Raise the revision when the state shape or replay semantics change.
-  Missing or stale snapshots fall back to replay. Retain the full stream and upcasters. Add `.orOn(TicketResolvedEvent.class)` to snapshot on a milestone too.
-  Each matching command saves its final state once. Early snapshots leave the interval boundaries unchanged.
+  Missing or stale snapshots fall back to replay. Retain the full stream and upcasters.
+  For an event alone use `Snapshots.in(snapshots).on(TicketResolvedEvent.class)`. For custom rules use
+  `Snapshots.in(snapshots).when(batch -> batch.every(100) || batch.on(TicketResolvedEvent.class))`.
+  Keep predicates pure. SMD evaluates them once before publication for each command with new events. Each match saves the final state once.
+  Early snapshots leave the interval boundaries unchanged.
 - Prefer sending a command. For direct operations use `aggregates.repository(Ticket.class, Ticket.State.class)` on the `Aggregates` bean.

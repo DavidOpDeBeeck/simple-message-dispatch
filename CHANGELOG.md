@@ -10,7 +10,7 @@
   `this` for unchanged state. Existing stream names, IDs, event payloads and database schemas can stay unchanged.
 - Choose event stores with `AggregatesConfigurer`. The selected store stages the entire command batch before synchronous listeners run. Use `Aggregates` for direct repository access.
 - Opt into [snapshots](docs/event-store.md#snapshots) for long streams with `eventSourced(store, Snapshots.in(snapshots).every(100))`.
-  Add `.orOn(TicketResolvedEvent.class)` to capture a milestone between regular snapshots.
+  Use `.on(TicketResolvedEvent.class)` for event-only snapshots or `.when(batch -> batch.every(100) || batch.on(TicketResolvedEvent.class))` to combine rules.
   Apply the separate snapshot schema only when using the PostgreSQL snapshot store.
 - The fixture moved from `smd-event-store-test` to `smd-aggregate-test`. Use `givenState` with optional subsequent `given` events, `expectState(record)` and `expectStateSatisfying(type, assertions)`.
 

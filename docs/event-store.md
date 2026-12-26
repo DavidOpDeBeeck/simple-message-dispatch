@@ -219,9 +219,7 @@ SnapshotStore snapshots(ConnectionProvider connections, JsonMapper mapper) {
 
 @Bean
 AggregatesConfigurer aggregates(EventStore events, SnapshotStore snapshots) {
-    var tickets = Snapshots.in(snapshots)
-        .every(100)
-        .orOn(TicketResolvedEvent.class);
+    var tickets = Snapshots.in(snapshots).every(100);
 
     return spec -> spec
         .aggregate(Ticket.class).eventSourced(events, tickets)
@@ -229,14 +227,24 @@ AggregatesConfigurer aggregates(EventStore events, SnapshotStore snapshots) {
 }
 ```
 
-The example snapshots tickets when a command crosses a multiple of 100 events or applies a `TicketResolvedEvent`. Repeat `orOn` to include more event types.
-A type matches its subtypes too. An early snapshot at version 75 leaves the next scheduled snapshot at 100.
+Choose one trigger per policy. The example uses a positive interval and takes a snapshot when a command crosses a multiple of 100 events.
+To enable the same policy for all aggregates, pass it to `anyAggregate().eventSourced(...)`.
 
-SMD saves at most one snapshot per command, always with the final state and last event ID. A command taking the stream from version 99 to 102 saves one snapshot
-at 102 even if it resolves the ticket at 100. Commands that apply no events do no extra writes.
+```java
+var periodic = Snapshots.in(snapshots).every(100);
+var onResolution = Snapshots.in(snapshots).on(TicketResolvedEvent.class);
+var combined = Snapshots.in(snapshots).when(batch ->
+    batch.every(100) || batch.on(TicketResolvedEvent.class));
+```
 
-For a fixed interval alone, `Snapshots.in(snapshots).every(100)` is equivalent to `Snapshots.every(100, snapshots)`. The interval must be positive.
-To enable snapshots for all aggregates, pass the same policy to `anyAggregate().eventSourced(...)`.
+`on` matches the specified type or a subtype anywhere in the command's newly applied events. It has no periodic trigger.
+`when` accepts a predicate over a `Snapshots.Batch`. Use Java boolean operators to combine conditions. The batch exposes the aggregate
+`subject()`, `previousVersion()`, final `version()`, final state record through `state()`, and an immutable list of the newly applied event messages through `events()`.
+
+SMD evaluates the condition once per command with new events, before publication. Keep the predicate free of side effects. An exception aborts the command.
+If the predicate matches, SMD saves one snapshot with the final state and last event ID. A command going from version 99 to 102 saves one snapshot at 102
+even if it resolves the ticket at 100. An early snapshot at version 75 leaves the next interval boundary at 100.
+Commands without events and historical replay skip the predicate.
 
 SMD defers the snapshot write until its events have been appended, inside the command transaction. Failure of either write rolls back both.
 The PostgreSQL store keeps the highest version per subject and format revision. This prevents a caller's snapshot from replacing a newer one scheduled by a synchronous reaction.

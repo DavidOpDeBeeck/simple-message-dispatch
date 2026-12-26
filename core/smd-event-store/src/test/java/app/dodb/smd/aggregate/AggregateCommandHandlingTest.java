@@ -171,9 +171,9 @@ class AggregateCommandHandlingTest {
     }
 
     @Test
-    void update_milestoneBeforeInterval_savesFinalStateAndLastEventOfBatch() {
+    void update_eventOnlyTrigger_savesFinalStateAndLastEventOfBatch() {
         var store = new TicketSnapshots();
-        var tickets = snapshottingTickets(Snapshots.in(store).every(100).orOn(TestTicketAssignedEvent.class));
+        var tickets = snapshottingTickets(Snapshots.in(store).on(TestTicketAssignedEvent.class));
         tickets.create(creator -> creator.create(new TestTicketOpenedEvent(TICKET_ID, "Title")));
         assertThat(store.writes).isZero();
 
@@ -190,9 +190,8 @@ class AggregateCommandHandlingTest {
     @Test
     void update_intervalAndMilestonesCoincide_writesOnlyOnce() {
         var store = new TicketSnapshots();
-        var tickets = snapshottingTickets(Snapshots.in(store).every(2)
-            .orOn(TestTicketAssignedEvent.class)
-            .orOn(TestTicketResolvedEvent.class));
+        var tickets = snapshottingTickets(Snapshots.in(store).when(batch ->
+            batch.every(2) || batch.on(TestTicketAssignedEvent.class) || batch.on(TestTicketResolvedEvent.class)));
         tickets.create(creator -> creator.create(new TestTicketOpenedEvent(TICKET_ID, "Title")));
 
         tickets.update(TICKET_ID, ticket -> {
@@ -207,7 +206,8 @@ class AggregateCommandHandlingTest {
     @Test
     void update_earlySnapshot_keepsOriginalIntervalBoundaries() {
         var store = new TicketSnapshots();
-        var tickets = snapshottingTickets(Snapshots.in(store).every(3).orOn(TestTicketAssignedEvent.class));
+        var tickets = snapshottingTickets(Snapshots.in(store).when(batch ->
+            batch.every(3) || batch.on(TestTicketAssignedEvent.class)));
         tickets.create(creator -> creator.create(new TestTicketOpenedEvent(TICKET_ID, "Title")));
         tickets.update(TICKET_ID, ticket -> ticket.apply(new TestTicketAssignedEvent(TICKET_ID, "alice")));
         assertThat(store.saved.version()).isEqualTo(2);
@@ -216,6 +216,58 @@ class AggregateCommandHandlingTest {
 
         assertThat(store.writes).isEqualTo(2);
         assertThat(store.saved.version()).isEqualTo(3);
+    }
+
+    @Test
+    void update_customCondition_receivesOnlyNewEventsAndFinalStateOnce() {
+        var store = new TicketSnapshots();
+        var batches = new ArrayList<Snapshots.Batch>();
+        var tickets = snapshottingTickets(Snapshots.in(store).when(batch -> {
+            batches.add(batch);
+            return batch.previousVersion() > 0 && batch.state() instanceof TestTicket.State ticket && ticket.status() == TestTicketStatus.ASSIGNED;
+        }));
+        tickets.create(creator -> creator.create(new TestTicketOpenedEvent(TICKET_ID, "Title")));
+        assertThat(store.writes).isZero();
+
+        tickets.update(TICKET_ID, ticket -> ticket.apply(new TestTicketAssignedEvent(TICKET_ID, "alice")));
+
+        assertThat(batches).hasSize(2);
+        var batch = batches.getLast();
+        assertThat(batch.subject()).isEqualTo(new Subject("test-ticket", TICKET_ID.toString()));
+        assertThat(batch.previousVersion()).isOne();
+        assertThat(batch.version()).isEqualTo(2);
+        assertThat(batch.events()).<Event>extracting(EventMessage::payload).containsExactly(new TestTicketAssignedEvent(TICKET_ID, "alice"));
+        assertThat(store.writes).isOne();
+    }
+
+    @Test
+    void update_readOnlyCommand_skipsCondition() {
+        var store = new TicketSnapshots();
+        var tickets = snapshottingTickets(Snapshots.in(store).when(batch -> {
+            throw new AssertionError("Unexpected snapshot condition");
+        }));
+        commandBus.send(new OpenTestTicketCommand(TICKET_ID, "Title"));
+
+        var state = tickets.update(TICKET_ID, ticket -> ticket.state());
+
+        assertThat(state.ticketId()).isEqualTo(TICKET_ID);
+        assertThat(store.writes).isZero();
+    }
+
+    @Test
+    void create_conditionThrows_preservesFailureWithoutPublishingOrSaving() {
+        var store = new TicketSnapshots();
+        var failure = new IllegalStateException("Condition failed");
+        var tickets = snapshottingTickets(Snapshots.in(store).when(batch -> {
+            throw failure;
+        }));
+
+        assertThatThrownBy(() -> tickets.create(creator -> creator.create(new TestTicketOpenedEvent(TICKET_ID, "Title"))))
+            .isSameAs(failure);
+
+        assertThat(projection.events()).isEmpty();
+        assertThat(eventStorage.events()).isEmpty();
+        assertThat(store.writes).isZero();
     }
 
     @Test
