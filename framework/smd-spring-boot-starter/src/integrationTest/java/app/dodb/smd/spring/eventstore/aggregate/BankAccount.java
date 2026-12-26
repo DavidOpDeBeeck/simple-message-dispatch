@@ -31,7 +31,7 @@ public class BankAccount {
     }
 
     @AggregateState
-    record State(@AggregateId UUID accountId, long balance) {
+    public record State(@AggregateId UUID accountId, long balance) {
 
         @AggregateEventHandler
         static State on(BankAccountOpenedEvent event) {

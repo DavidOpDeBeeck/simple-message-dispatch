@@ -32,7 +32,7 @@ public class Aggregates {
     }
 
     private <S extends Record> AggregateRepository<S> repository(AggregateModel<S> model) {
-        var persistence = new EventSourcedPersistence<>(model, spec.store(model.aggregateClass()), eventPublisher);
+        var persistence = spec.selection(model.aggregateClass()).persistence(model, eventPublisher);
         return new AggregateRepository<>(model, persistence, metadataFactory);
     }
 }

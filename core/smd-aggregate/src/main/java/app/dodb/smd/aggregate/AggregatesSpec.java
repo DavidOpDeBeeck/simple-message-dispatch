@@ -1,5 +1,7 @@
 package app.dodb.smd.aggregate;
 
+import app.dodb.smd.api.event.EventPublisher;
+
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -37,36 +39,51 @@ public class AggregatesSpec {
                 throw new IllegalArgumentException("Configured aggregate was not discovered: " + logClass(entry.getKey()));
             }
         }
-        if (fallback != null && fallback.store == null) {
+        if (fallback != null && !fallback.configured()) {
             throw new IllegalArgumentException("Incomplete anyAggregate() configuration. Select eventSourced(store).");
         }
-        located.forEach(this::store);
+        located.forEach(this::selection);
     }
 
-    AggregateEventStore store(Class<?> aggregateClass) {
+    AggregateSpec selection(Class<?> aggregateClass) {
         var selection = selections.getOrDefault(aggregateClass, fallback);
-        if (selection == null || selection.store == null) {
+        if (selection == null || !selection.configured()) {
             throw new IllegalArgumentException("No persistence configured for " + logClass(aggregateClass)
-                + ". Configure aggregate(...).eventSourced(store) or anyAggregate().eventSourced(store).");
+                + ". Select eventSourced(store) on aggregate(...) or anyAggregate().");
         }
-        return selection.store;
+        return selection;
     }
 
     public class AggregateSpec {
 
         private final String name;
-        private AggregateEventStore store;
+        private AggregateEventStore eventStore;
 
         private AggregateSpec(String name) {
             this.name = requireNonNull(name);
         }
 
         public AggregatesSpec eventSourced(AggregateEventStore store) {
-            if (this.store != null) {
+            requireUnconfigured();
+            eventStore = requireNonNull(store);
+            return AggregatesSpec.this;
+        }
+
+        private boolean configured() {
+            return eventStore != null;
+        }
+
+        private void requireUnconfigured() {
+            if (configured()) {
                 throw new IllegalArgumentException("Aggregate already configured: " + name);
             }
-            this.store = requireNonNull(store);
-            return AggregatesSpec.this;
+        }
+
+        <S extends Record> AggregatePersistence<S> persistence(AggregateModel<S> model, EventPublisher publisher) {
+            if (eventStore != null) {
+                return new EventSourcedPersistence<>(model, eventStore, publisher);
+            }
+            throw new IllegalArgumentException("No persistence configured for " + name);
         }
     }
 }
