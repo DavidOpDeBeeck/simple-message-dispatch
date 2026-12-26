@@ -9,6 +9,8 @@
   Replace `@EventSourcingHandler` with state-returning `@AggregateEventHandler` methods. A static event handler creates the initial state. Include a transition for every historical event, returning
   `this` for unchanged state. Existing stream names, IDs, event payloads and database schemas can stay unchanged.
 - Choose event stores with `AggregatesConfigurer`. The selected store stages the entire command batch before synchronous listeners run. Use `Aggregates` for direct repository access.
+- Opt into [snapshots](docs/event-store.md#snapshots) for long streams with `eventSourced(store, Snapshots.every(100, snapshots))`.
+  Apply the separate snapshot schema only when using the PostgreSQL snapshot store.
 - The fixture moved from `smd-event-store-test` to `smd-aggregate-test`. Use `givenState` with optional subsequent `given` events, `expectState(record)` and `expectStateSatisfying(type, assertions)`.
 
 ## [0.0.14] - 2026-11-11

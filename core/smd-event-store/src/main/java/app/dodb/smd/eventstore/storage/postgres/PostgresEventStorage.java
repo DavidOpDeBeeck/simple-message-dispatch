@@ -106,15 +106,21 @@ public class PostgresEventStorage implements EventStorage {
 
     @Override
     public List<StoredEvent> loadSubjectStream(Subject subject) {
+        return loadSubjectStream(subject, 0);
+    }
+
+    @Override
+    public List<StoredEvent> loadSubjectStream(Subject subject, long afterVersion) {
         return connectionProvider.doWithConnection(connection -> {
             try (PreparedStatement statement = connection.prepareStatement("""
                 SELECT global_position, event_id, subject_type, subject_id, subject_version, event_type, payload, metadata, occurred_at
                 FROM smd_event_store
-                WHERE subject_type = ? AND subject_id = ? AND subject_version IS NOT NULL
+                WHERE subject_type = ? AND subject_id = ? AND subject_version > ?
                 ORDER BY subject_version
                 """)) {
                 statement.setString(1, subject.type());
                 statement.setString(2, subject.id());
+                statement.setLong(3, afterVersion);
 
                 var resultSet = statement.executeQuery();
                 var events = new ArrayList<StoredEvent>();

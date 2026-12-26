@@ -87,6 +87,18 @@ class InMemoryEventStorageTest {
     }
 
     @Test
+    void loadSubjectStream_afterVersion_excludesEarlierEventsAndUnversionedMessages() {
+        var first = storedEvent(1L, Optional.of(TICKET), Optional.of(1L));
+        var second = storedEvent(2L, Optional.of(TICKET), Optional.of(2L));
+        var ordinary = storedEvent(3L, Optional.of(TICKET), Optional.empty());
+        var storage = new InMemoryEventStorage(first, second, ordinary);
+
+        var stream = storage.loadSubjectStream(TICKET, 1);
+
+        assertThat(stream).containsExactly(second);
+    }
+
+    @Test
     void loadSubjectStream_seededVersionedEvents_returnsThem() {
         var seeded = storedEvent(1L, Optional.of(TICKET), Optional.of(1L));
         var storage = new InMemoryEventStorage(seeded);

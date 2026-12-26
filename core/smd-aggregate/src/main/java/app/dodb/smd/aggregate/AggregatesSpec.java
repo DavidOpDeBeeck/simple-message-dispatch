@@ -4,6 +4,7 @@ import app.dodb.smd.api.event.EventPublisher;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static app.dodb.smd.api.utils.LoggingUtils.logClass;
@@ -57,10 +58,18 @@ public class AggregatesSpec {
     public class AggregateSpec {
 
         private final String name;
+        private Optional<Snapshots> snapshots = Optional.empty();
         private AggregateEventStore eventStore;
 
         private AggregateSpec(String name) {
             this.name = requireNonNull(name);
+        }
+
+        public AggregatesSpec eventSourced(AggregateEventStore store, Snapshots snapshots) {
+            var policy = Optional.of(snapshots);
+            var spec = eventSourced(store);
+            this.snapshots = policy;
+            return spec;
         }
 
         public AggregatesSpec eventSourced(AggregateEventStore store) {
@@ -81,7 +90,7 @@ public class AggregatesSpec {
 
         <S extends Record> AggregatePersistence<S> persistence(AggregateModel<S> model, EventPublisher publisher) {
             if (eventStore != null) {
-                return new EventSourcedPersistence<>(model, eventStore, publisher);
+                return new EventSourcedPersistence<>(model, eventStore, publisher, snapshots);
             }
             throw new IllegalArgumentException("No persistence configured for " + name);
         }

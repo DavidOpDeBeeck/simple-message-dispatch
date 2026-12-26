@@ -82,8 +82,13 @@ public class InMemoryEventStorage implements EventStorage {
 
     @Override
     public synchronized List<StoredEvent> loadSubjectStream(Subject subject) {
+        return loadSubjectStream(subject, 0);
+    }
+
+    @Override
+    public synchronized List<StoredEvent> loadSubjectStream(Subject subject, long afterVersion) {
         var stream = subjectStreams.get(subject);
-        return stream == null ? List.of() : List.copyOf(stream.values());
+        return stream == null ? List.of() : List.copyOf(stream.tailMap(afterVersion, false).values());
     }
 
     public synchronized List<StoredEvent> events() {

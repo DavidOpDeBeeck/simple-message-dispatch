@@ -1,5 +1,6 @@
 package app.dodb.smd.aggregate;
 
+import app.dodb.smd.aggregate.SnapshotStore.Snapshot;
 import app.dodb.smd.api.command.AnnotatedCommandHandler;
 import app.dodb.smd.api.command.Command;
 import app.dodb.smd.api.command.CommandHandler;
@@ -158,6 +159,91 @@ class AggregateCommandHandlingTest {
                 .containsExactly(Optional.of(new Subject("test-order", ORDER_ID.toString())));
             assertThat(otherStorage.events()).extracting(StoredEvent::subjectVersion).containsExactly(Optional.of(1L), Optional.of(2L));
             assertThat(projection.events()).containsExactly(new TestTicketOpenedEvent(TICKET_ID, "Title"), new TestTicketAssignedEvent(TICKET_ID, "alice"));
+        }
+    }
+
+    @Test
+    void every_zeroInterval_reportsInvalidInterval() {
+        assertThatThrownBy(() -> Snapshots.every(0, new TicketSnapshots()))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Snapshot interval")
+            .hasMessageContaining("0");
+    }
+
+    @Test
+    void snapshot_zeroVersion_reportsInvalidVersion() {
+        var state = new TestTicket.State(TICKET_ID, TestTicketStatus.OPEN, null);
+
+        assertThatThrownBy(() -> new Snapshot<>(state, 0, MessageId.generate()))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("positive snapshot version")
+            .hasMessageContaining("0");
+    }
+
+    @Test
+    void update_snapshotForWrongId_rejectsBeforeApplyingMoreEvents() {
+        var snapshots = new TicketSnapshots();
+        var tickets = snapshottingTickets(snapshots);
+        commandBus.send(new OpenTestTicketCommand(TICKET_ID, "Title"));
+        snapshots.saved = new Snapshot<>(new TestTicket.State(OTHER_TICKET_ID, TestTicketStatus.OPEN, null),
+            1, eventStorage.events().getFirst().eventId());
+
+        assertThatThrownBy(() -> tickets.update(TICKET_ID, ticket -> ticket.apply(new TestTicketAssignedEvent(TICKET_ID, "alice"))))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Snapshot @AggregateId")
+            .hasMessageContaining(TICKET_ID.toString());
+
+        assertThat(eventStorage.events()).hasSize(1);
+    }
+
+    @Test
+    void update_snapshotWithoutMatchingStream_cannotResurrectAnAggregate() {
+        var snapshots = new TicketSnapshots();
+        snapshots.saved = new Snapshot<>(new TestTicket.State(TICKET_ID, TestTicketStatus.OPEN, null), 1, MessageId.generate());
+        var tickets = snapshottingTickets(snapshots);
+
+        assertThatThrownBy(() -> tickets.update(TICKET_ID, ticket -> ticket.state()))
+            .isInstanceOf(AggregateNotFoundException.class);
+
+        assertThat(eventStorage.events()).isEmpty();
+    }
+
+    @Test
+    void update_snapshotDueButTransactionRollsBack_keepsPreviousSnapshotAndStream() {
+        var snapshots = new TicketSnapshots();
+        var tickets = snapshottingTickets(snapshots);
+        tickets.create(creator -> creator.create(new TestTicketOpenedEvent(TICKET_ID, "Title")));
+        var previous = snapshots.saved;
+        var failure = new IllegalStateException("Failed after update");
+
+        assertThatThrownBy(() -> transactionProvider.doInTransaction(() -> {
+            tickets.update(TICKET_ID, ticket -> ticket.apply(new TestTicketAssignedEvent(TICKET_ID, "alice")));
+            throw failure;
+        })).isSameAs(failure);
+
+        assertThat(snapshots.saved).isNotNull().isSameAs(previous);
+        assertThat(eventStorage.events()).hasSize(1);
+    }
+
+    private AggregateRepository<TestTicket.State> snapshottingTickets(SnapshotStore store) {
+        var aggregates = new Aggregates(spec -> spec.anyAggregate().eventSourced(eventStore, Snapshots.every(1, store)),
+            eventBus(), new MetadataFactory(new SimplePrincipalProvider(), new SystemTimeProvider()));
+        return aggregates.repository(TestTicket.class, TestTicket.State.class);
+    }
+
+    private static class TicketSnapshots implements SnapshotStore {
+
+        private Snapshot<?> saved;
+
+        @Override
+        public <S extends Record> Optional<Snapshot<S>> load(Subject subject, Class<S> stateType) {
+            return Optional.ofNullable(saved)
+                .map(snapshot -> new Snapshot<>(stateType.cast(snapshot.state()), snapshot.version(), snapshot.lastEventId()));
+        }
+
+        @Override
+        public void save(Subject subject, Snapshot<?> snapshot) {
+            saved = snapshot;
         }
     }
 

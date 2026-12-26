@@ -70,6 +70,9 @@ Search this section for a fragment of the message. "Startup" errors are thrown w
 | `no events were applied` | dispatch | Handler returned without creating the aggregate | Call `creator.create(event)` once |
 | `AggregateCreator.create may only be called once` | dispatch | Handler tried to create the aggregate twice | Apply later events through the returned context |
 | `@AggregateId is null after applying the creation events`                 | dispatch | No `@AggregateEventHandler` assigns the ID                           | Assign it from the creation event                          |
+| `Snapshot interval` or `Snapshot revision` | startup | Non-positive count or revision | Use a positive number |
+| `Snapshot @AggregateId does not match` | dispatch | Snapshot for another aggregate | Check subject mapping and discard the incorrect snapshot |
+| `Failed to load snapshot` or `Failed to save snapshot` | dispatch or commit | Storage or Jackson failure | Check the snapshot migration and state mapping. Increment the revision for incompatible state. |
 | `Aggregate context may only be used`               | dispatch | Creator or context used after the handler returned                   | Apply only inside the handler                              |
 
 **Event types and serialization**

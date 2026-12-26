@@ -202,6 +202,48 @@ UUID ticketId = created.ticketId();
 UUID assigned = tickets.<UUID, TicketEvent>update(ticketId, context -> Ticket.handle(new AssignTicketCommand(ticketId, "alice"), context));
 ```
 
+### Snapshots
+
+For a long-lived aggregate, save the current record periodically to reduce replay. Snapshots are opt-in. The stream remains authoritative and keeps every event.
+The handlers, event payloads, projection delivery and aggregate fixture stay the same.
+
+For PostgreSQL, copy [snapshot-schema.sql](../core/smd-event-store/src/main/resources/db/smd/snapshot-schema.sql) into a versioned migration.
+Use the same database, connection provider and transaction as the event store. Configure Jackson 3 for all components of the state record.
+Import `SnapshotStore` and `Snapshots` from `app.dodb.smd.aggregate` and `PostgresSnapshotStore` from `app.dodb.smd.eventstore.storage.postgres`.
+
+```java
+@Bean
+SnapshotStore snapshots(ConnectionProvider connections, JsonMapper mapper) {
+    return new PostgresSnapshotStore(connections, mapper, 1);
+}
+
+@Bean
+AggregatesConfigurer aggregates(EventStore events, SnapshotStore snapshots) {
+    return spec -> spec
+        .aggregate(Ticket.class).eventSourced(events, Snapshots.every(100, snapshots))
+        .anyAggregate().eventSourced(events);
+}
+```
+
+The example snapshots tickets each time a command crosses a multiple of 100 events. A command taking the stream from version 99 to 102 saves one snapshot at
+102. Commands that apply no events do no extra writes. To enable snapshots for all aggregates, pass the same policy to `anyAggregate().eventSourced(...)`.
+
+SMD defers the snapshot write until its events have been appended, inside the command transaction. Failure of either write rolls back both.
+The PostgreSQL store keeps the highest version per subject and format revision. This prevents a caller's snapshot from replacing a newer one scheduled by a synchronous reaction.
+
+On load, SMD verifies the last included event ID at the saved version. The PostgreSQL and in-memory event stores fetch that row and the tail, deserialize only
+the tail, then include pending events from the current transaction. An empty tail uses the saved state directly. A missing snapshot, missing boundary event or
+different event ID triggers a full replay. A mismatched aggregate ID, unreadable state or storage error fails the command.
+
+The last constructor argument is a positive format revision. Increase it when changing the record shape, transition semantics or historical event interpretation.
+New revisions start with full replay. The next interval crossing creates a fresh snapshot. Old revisions can be removed after all readers have switched.
+Keep historical event types and upcasters available. Deleting snapshots must always be safe.
+
+Custom `SnapshotStore` implementations must load by subject and requested state type, participate in the event store transaction and ignore older saves.
+Custom event stores can override `AggregateEventStore.loadAfter` to avoid full reads. An empty optional means the boundary did not match.
+An optional containing an empty list means the snapshot is current. Custom `EventStorage` adapters can implement `loadSubjectStream(subject, afterVersion)`
+to read only versions strictly greater than the supplied version. Both interfaces have full-read defaults for existing adapters.
+
 ### Test Aggregates
 
 `AggregateTestFixture` from `smd-aggregate-test` tests one aggregate in given-when-then style, without a database or Spring. `smd-spring-boot-starter-test` already exposes it;

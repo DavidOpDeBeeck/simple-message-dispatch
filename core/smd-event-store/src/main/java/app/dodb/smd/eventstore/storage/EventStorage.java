@@ -11,4 +11,10 @@ public interface EventStorage {
     Cursor<StoredEvent> load(long afterGlobalPosition, int limit);
 
     List<StoredEvent> loadSubjectStream(Subject subject);
+
+    default List<StoredEvent> loadSubjectStream(Subject subject, long afterVersion) {
+        return loadSubjectStream(subject).stream()
+            .filter(event -> event.subjectVersion().orElseThrow() > afterVersion)
+            .toList();
+    }
 }

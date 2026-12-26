@@ -9,10 +9,12 @@ import app.dodb.smd.api.event.delivery.EventMedium;
 import app.dodb.smd.api.event.delivery.EventSink;
 import app.dodb.smd.api.event.delivery.EventSource;
 import app.dodb.smd.api.framework.TransactionProvider;
+import app.dodb.smd.api.message.MessageId;
 import app.dodb.smd.eventstore.processing.EventStoreSource;
 import app.dodb.smd.eventstore.storage.StoredEvent;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import static java.util.Objects.requireNonNull;
@@ -57,11 +59,25 @@ public class EventStore implements AggregateEventStore, EventMedium, AutoCloseab
 
     @Override
     public List<EventMessage<?>> loadSubjectStream(Subject subject) {
-        var eventStorage = config.getEventStorage();
-        var eventSerializer = config.getEventSerializer();
+        return deserialize(subject, config.getEventStorage().loadSubjectStream(subject));
+    }
 
-        var storedEvents = eventStorage.loadSubjectStream(subject).stream()
-            .map(StoredEvent::serializedEvent);
+    @Override
+    public Optional<List<EventMessage<?>>> loadAfter(Subject subject, long version, MessageId lastEventId) {
+        if (version < 1) {
+            return Optional.empty();
+        }
+        // Verify the event at the boundary without deserializing its payload.
+        var stored = config.getEventStorage().loadSubjectStream(subject, version - 1);
+        if (stored.isEmpty() || stored.getFirst().subjectVersion().orElseThrow() != version || !stored.getFirst().eventId().equals(lastEventId)) {
+            return Optional.empty();
+        }
+        return Optional.of(deserialize(subject, stored.subList(1, stored.size())));
+    }
+
+    private List<EventMessage<?>> deserialize(Subject subject, List<StoredEvent> stored) {
+        var eventSerializer = config.getEventSerializer();
+        var storedEvents = stored.stream().map(StoredEvent::serializedEvent);
         var pendingEvents = sink.pendingSubjectStream(subject).stream();
 
         return Stream.concat(storedEvents, pendingEvents)
