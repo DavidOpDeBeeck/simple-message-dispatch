@@ -58,7 +58,7 @@ class AggregateTestFixtureTest {
     void when_fixtureReused_previousResultRetainsItsState() {
         var result = fixture.when(new OpenTestTicketCommand(TICKET_ID, "Cannot sign in"));
 
-        fixture.when(new AssignTestTicketCommand(TICKET_ID, "alice")).expectResult("alice");
+        fixture.when(new AssignTestTicketCommand(TICKET_ID, "alice")).expectResult(TICKET_ID);
 
         result.expectState(new TestTicket.State(TICKET_ID, TestTicketStatus.OPEN, null));
     }
@@ -77,7 +77,7 @@ class AggregateTestFixtureTest {
         fixture.given(new TestTicketOpenedEvent(TICKET_ID, "Cannot sign in"))
             .when(new AssignTestTicketCommand(TICKET_ID, "alice"))
             .expectEvents(new TestTicketAssignedEvent(TICKET_ID, "alice"))
-            .expectResult("alice")
+            .expectResult(TICKET_ID)
             .expectStateSatisfying(TestTicket.State.class, ticket -> ticket.extracting(TestTicket.State::status).isEqualTo(TestTicketStatus.ASSIGNED));
     }
 
@@ -295,6 +295,31 @@ class AggregateTestFixtureTest {
             .expectState(new Counter.State(42L, 2));
     }
 
+    @Test
+    void when_multipleChanges_appliesInOrderAndReturnsId() {
+        AggregateTestFixture.of(Counter.class)
+            .given(new Started(42L))
+            .when(new AdvanceCounter(42L))
+            .expectEvents(new Incremented(0), new Incremented(1), new Incremented(2))
+            .expectState(new Counter.State(42L, 3))
+            .expectResult(42L);
+    }
+
+    @Test
+    void when_unchangedContext_returnsIdWithoutEvents() {
+        var state = new Counter.State(42L, 3);
+
+        AggregateTestFixture.of(Counter.class)
+            .givenState(state)
+            .when(new AdvanceCounter(42L))
+            .expectNoEvents()
+            .expectState(state)
+            .expectResult(42L);
+    }
+
+    record AdvanceCounter(@TargetAggregateId Long id) implements Command<Long> {
+    }
+
     record StartCounter(Long id) implements Command<Long> {
     }
 
@@ -308,10 +333,20 @@ class AggregateTestFixtureTest {
     static class Counter {
 
         @AggregateCommandHandler
-        public static void handle(StartCounter command, AggregateCreator<State, Event> creator) {
+        public static AggregateContext<State, Incremented> handle(StartCounter command, AggregateCreator<State, Started, Incremented> creator) {
             var counter = creator.create(new Started(command.id()));
             counter.apply(new Incremented(counter.state().value()));
-            counter.apply(new Incremented(counter.state().value()));
+            return counter.apply(new Incremented(counter.state().value()));
+        }
+
+        @AggregateCommandHandler
+        public static AggregateContext<State, Incremented> handle(AdvanceCounter command, AggregateContext<State, Incremented> counter) {
+            if (counter.state().value() >= 3) {
+                return counter;
+            }
+            int value = counter.state().value();
+            counter.apply(new Incremented(value), new Incremented(value + 1));
+            return counter.apply(new Incremented(counter.state().value()));
         }
 
         @AggregateState

@@ -8,27 +8,26 @@ import java.util.UUID;
 public class TestTicket {
 
     @AggregateCommandHandler
-    public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
-        creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
+    public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+        return creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
     }
 
     @AggregateCommandHandler
-    public static String handle(AssignTestTicketCommand command, AggregateContext<State, Event> ticket) {
+    public static AggregateContext<State, Event> handle(AssignTestTicketCommand command, AggregateContext<State, Event> ticket) {
         var state = ticket.state();
         if (state.status() != TestTicketStatus.OPEN) {
             throw new IllegalStateException("Ticket cannot be assigned in status " + state.status());
         }
-        ticket.apply(new TestTicketAssignedEvent(state.ticketId(), command.assignee()));
-        return ticket.state().assignee();
+        return ticket.apply(new TestTicketAssignedEvent(state.ticketId(), command.assignee()));
     }
 
     @AggregateCommandHandler
-    public static UUID handle(ResolveTestTicketCommand command, AggregateContext<State, Event> ticket) {
+    public static AggregateContext<State, Event> handle(ResolveTestTicketCommand command, AggregateContext<State, Event> ticket) {
         var state = ticket.state();
         if (state.status() != TestTicketStatus.ASSIGNED) {
             throw new IllegalStateException("Ticket cannot be resolved in status " + state.status());
         }
-        return ticket.apply(new TestTicketResolvedEvent(state.ticketId(), command.resolution())).ticketId();
+        return ticket.apply(new TestTicketResolvedEvent(state.ticketId(), command.resolution()));
     }
 
     @AggregateState

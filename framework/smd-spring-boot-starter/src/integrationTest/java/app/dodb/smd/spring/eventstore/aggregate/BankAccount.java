@@ -7,7 +7,6 @@ import app.dodb.smd.aggregate.AggregateCreator;
 import app.dodb.smd.aggregate.AggregateEventHandler;
 import app.dodb.smd.aggregate.AggregateId;
 import app.dodb.smd.aggregate.AggregateState;
-import app.dodb.smd.api.event.Event;
 
 import java.util.UUID;
 
@@ -15,19 +14,19 @@ import java.util.UUID;
 public class BankAccount {
 
     @AggregateCommandHandler
-    public static void handle(OpenBankAccountCommand command, AggregateCreator<State, Event> creator) {
-        creator.create(new BankAccountOpenedEvent(command.accountId()));
+    public static AggregateContext<State, MoneyDepositedEvent> handle(OpenBankAccountCommand command, AggregateCreator<State, BankAccountOpenedEvent, MoneyDepositedEvent> creator) {
+        return creator.create(new BankAccountOpenedEvent(command.accountId()));
     }
 
     @AggregateCommandHandler
-    public static long handle(DepositMoneyCommand command, DepositLimit limit, AggregateContext<State, Event> account) {
+    public static AggregateContext<State, MoneyDepositedEvent> handle(DepositMoneyCommand command, DepositLimit limit, AggregateContext<State, MoneyDepositedEvent> account) {
         if (command.amount() <= 0) {
             throw new IllegalArgumentException("Deposit must be positive: " + command.amount());
         }
         if (command.amount() > limit.maximum()) {
             throw new IllegalArgumentException("Deposit exceeds limit of %d: %d".formatted(limit.maximum(), command.amount()));
         }
-        return account.apply(new MoneyDepositedEvent(account.state().accountId(), command.amount())).balance();
+        return account.apply(new MoneyDepositedEvent(account.state().accountId(), command.amount()));
     }
 
     @AggregateState

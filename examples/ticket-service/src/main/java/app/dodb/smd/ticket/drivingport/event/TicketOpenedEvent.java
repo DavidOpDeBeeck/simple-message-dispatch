@@ -6,7 +6,7 @@ import java.util.UUID;
 
 import static java.util.Objects.requireNonNull;
 
-public record TicketOpenedEvent(@SubjectId("ticket") UUID ticketId, String title, String description) implements TicketEvent {
+public record TicketOpenedEvent(@SubjectId("ticket") UUID ticketId, String title, String description) implements TicketEvent.Creation {
 
     public TicketOpenedEvent {
         requireNonNull(ticketId);

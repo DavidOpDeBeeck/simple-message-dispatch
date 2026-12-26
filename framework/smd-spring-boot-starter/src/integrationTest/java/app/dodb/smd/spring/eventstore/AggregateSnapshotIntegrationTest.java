@@ -54,9 +54,11 @@ class AggregateSnapshotIntegrationTest {
             gateway.send(new DepositMoneyCommand(ID, 5));
             new JdbcTemplate(fixture.bean(DataSource.class)).update("UPDATE smd_event_store SET event_type = 'unreadable' WHERE subject_version <= 2");
 
+            var accounts = fixture.bean(Aggregates.class).repository(BankAccount.class, BankAccount.State.class);
             long balance = fixture.bean(TransactionProvider.class).doInTransaction(() -> {
                 gateway.send(new DepositMoneyCommand(ID, 5));
-                return gateway.send(new DepositMoneyCommand(ID, 2));
+                assertThat(gateway.send(new DepositMoneyCommand(ID, 2))).isEqualTo(ID);
+                return accounts.update(ID, account -> account.state().balance());
             });
 
             assertThat(balance).isEqualTo(42L);
@@ -74,10 +76,7 @@ class AggregateSnapshotIntegrationTest {
             var accounts = fixture.bean(Aggregates.class).repository(BankAccount.class, BankAccount.State.class);
             fixture.bean(CommandGateway.class).send(new OpenBankAccountCommand(ID));
 
-            accounts.update(ID, account -> {
-                account.apply(new MoneyDepositedEvent(ID, 40));
-                return account.apply(new MoneyDepositedEvent(ID, 2));
-            });
+            accounts.update(ID, account -> account.apply(new MoneyDepositedEvent(ID, 40), new MoneyDepositedEvent(ID, 2)));
 
             assertThat(fixture.bean(SnapshotStore.class).load(ACCOUNT, BankAccount.State.class))
                 .contains(new Snapshot<>(new BankAccount.State(ID, 42), 3, fixture.storedEvents().getLast().eventId()));
@@ -91,8 +90,11 @@ class AggregateSnapshotIntegrationTest {
             gateway.send(new OpenBankAccountCommand(ID));
             fixture.bean(SnapshotStore.class).save(ACCOUNT, new Snapshot<>(new BankAccount.State(ID, 100), 1, MessageId.generate()));
 
-            long balance = gateway.send(new DepositMoneyCommand(ID, 42));
+            var id = gateway.send(new DepositMoneyCommand(ID, 42));
 
+            assertThat(id).isEqualTo(ID);
+            long balance = fixture.bean(Aggregates.class).repository(BankAccount.class, BankAccount.State.class)
+                .update(ID, account -> account.state().balance());
             assertThat(balance).isEqualTo(42L);
         }
     }

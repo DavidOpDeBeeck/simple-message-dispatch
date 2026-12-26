@@ -19,7 +19,7 @@ Search this section for a fragment of the message. "Startup" errors are thrown w
 | `metadata value parameter must be annotated with @MetadataValue`         | A `String` parameter without `@MetadataValue`                                           | Annotate it, or move the value into the payload                         |
 | `only parameters of type String can be annotated with @MetadataValue`    | `@MetadataValue` on a non-`String`                                                      | Take a `String` and parse it                                            |
 | `unsupported parameter types found`                                      | A collaborator as a parameter of a plain handler                                        | Inject it through the constructor                                       |
-| `return type mismatch` | Handler returned the wrong type | Return `void` for aggregate creation and ordinary event handlers. Return the state record for aggregate transitions. Otherwise match the command or query result. |
+| `return type mismatch` | Handler returned the wrong type | Return `void` for ordinary event handlers. Return the state record for aggregate transitions. Otherwise match the command or query result. |
 | `Expected a static @AggregateCommandHandler` | Aggregate command handler declared as an instance method | Make the method public static |
 | `no processingConfig group found`                                        | `@EventHandler` without `@ProcessingGroup` on the method or class                       | Add `@ProcessingGroup(<layer constant>)`                                |
 | `Ambiguous command handlers found` / `Ambiguous query handlers found`    | Two handlers for one type, a supertype handler next to a subtype handler, or a `@CommandHandler` next to an aggregate's | Keep one handler per type |
@@ -56,18 +56,22 @@ Search this section for a fragment of the message. "Startup" errors are thrown w
 | `No persistence configured` | startup | An aggregate has no store | Configure `aggregate(Ticket.class).eventSourced(store)` or `anyAggregate().eventSourced(store)` |
 | `Missing @AggregateEventHandler` | startup or replay | A concrete event has no transition | Add a state method for it. Return `this` when the state stays the same. |
 | `Cannot change @AggregateId` | dispatch or replay | A transition returned a different ID | Preserve the current ID on every update |
+| `expected return type AggregateContext` | startup | Wrong handler result | Return `AggregateContext<S, E>` matching the state and change types on the context or creator |
+| `Expected an event class or interface` | startup | Event type is a wildcard or type variable | Use a named event type |
+| `a static creation` or `an instance update` | startup or dispatch | A transition has the wrong role | Use a static method for the first event and instance methods for changes |
+| `return the AggregateContext for this command` | dispatch | Null or unrelated context | Return the result of `create`, `apply` or the current update context |
 | `Expected AggregateContext with state` or `Expected AggregateCreator with state` | startup | Handler references a different state record | Use the aggregate's nested record as the first type argument |
 | `instead of @CommandHandler`                                              | startup  | `@CommandHandler` inside an `@Aggregate`                            | Use `@AggregateCommandHandler`                             |
-| `an @AggregateCommandHandler with AggregateCreator` | startup | No creation handler | Add a public static `void` handler taking `AggregateCreator` |
+| `an @AggregateCommandHandler with AggregateCreator` | startup | No creation handler | Add a public static handler taking `AggregateCreator` and returning its context |
 | `Expected exactly one AggregateCreator or AggregateContext` | startup | Missing, repeated or mixed parameters | Take one creator for creation or one context for updates |
 | `a creating command must not declare @TargetAggregateId`                  | startup  | Creating command targets an ID                                     | Remove the annotation                                      |
-| `a creating command must return the @AggregateId`                         | startup  | Creating command's `R` differs from the `@AggregateId` type         | Use `Command<UUID>` for a `UUID` ID                         |
+| `must return the @AggregateId`                         | startup  | Aggregate command's `R` differs from the `@AggregateId` type         | Use `Command<UUID>` for a `UUID` ID                         |
 | `the command must declare @TargetAggregateId`                             | startup  | Changing command without `@TargetAggregateId`                       | Annotate the ID component                                  |
 | `the @TargetAggregateId must have the type of the @AggregateId`           | startup  | Types differ, also `long` against `Long`                            | Use the same type; prefer `UUID` or `String` IDs           |
 | `Duplicate aggregate type name`                                           | startup  | Two `@Aggregate`s with one name                                    | Unique names                                               |
 | `Aggregate not found` (`AggregateNotFoundException`)                      | dispatch | No events for the ID: wrong ID, creation rolled back, created in an outer transaction not yet committed when using `doInNewTransaction`, or the `@Aggregate` name changed | Map to `404`; never rename aggregates      |
 | `Aggregate was changed concurrently` (`ConcurrentAggregateChangeException`) | commit | Another transaction stored the same version first, or a second creation with an existing ID; never a change earlier in the same transaction | Map to `409` or resend; check existence before creating |
-| `no events were applied` | dispatch | Handler returned without creating the aggregate | Call `creator.create(event)` once |
+| `no events were applied` | dispatch | Direct repository callback returned without creating the aggregate | Call `creator.create(event)` once |
 | `AggregateCreator.create may only be called once` | dispatch | Handler tried to create the aggregate twice | Apply later events through the returned context |
 | `@AggregateId is null after applying the creation events`                 | dispatch | No `@AggregateEventHandler` assigns the ID                           | Assign it from the creation event                          |
 | `Snapshot interval` or `Snapshot revision` | startup | Non-positive count or revision | Use a positive number |

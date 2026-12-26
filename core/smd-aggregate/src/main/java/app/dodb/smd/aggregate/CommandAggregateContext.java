@@ -24,12 +24,12 @@ final class CommandAggregateContext<S extends Record, E extends Event> implement
         this.state = state;
     }
 
-    AggregateContext<S, E> create(E event) {
+    AggregateContext<S, E> create(Event event) {
         checkActive();
         if (state != null) {
             throw new IllegalStateException("AggregateCreator.create may only be called once for " + model.aggregateType());
         }
-        apply(event);
+        transition(event);
         return this;
     }
 
@@ -40,12 +40,26 @@ final class CommandAggregateContext<S extends Record, E extends Event> implement
     }
 
     @Override
-    public S apply(E event) {
+    public AggregateContext<S, E> apply(E event) {
         checkActive();
+        transition(event);
+        return this;
+    }
+
+    @Override
+    @SafeVarargs
+    public final AggregateContext<S, E> apply(E first, E... remaining) {
+        apply(first);
+        for (var event : remaining) {
+            apply(event);
+        }
+        return this;
+    }
+
+    private void transition(Event event) {
         var message = EventMessage.from(event, metadataFactory.createScope().metadata());
         state = model.apply(state, message);
         events.add(message);
-        return state;
     }
 
     @Override
