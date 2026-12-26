@@ -142,8 +142,9 @@ public class Ticket {
 - A retried creation can take a stable ID from the command. A duplicate creation conflicts at commit. A durable policy should check whether its work already happened.
 - The Spring Boot starter uses the single enabled event store by default. To choose stores, provide an `AggregatesConfigurer` bean.
   Use `spec.aggregate(Ticket.class).eventSourced(ticketStore).anyAggregate().eventSourced(otherStore)`. Each discovered aggregate needs a selection or fallback.
-- Long streams can use `spec.aggregate(Ticket.class).eventSourced(events, Snapshots.every(100, snapshots))`. The same option works on `anyAggregate()`.
+- Long streams can use `spec.aggregate(Ticket.class).eventSourced(events, Snapshots.in(snapshots).every(100))`. The same option works on `anyAggregate()`.
   Apply `db/smd/snapshot-schema.sql` from `smd-event-store`. Use `new PostgresSnapshotStore(connections, mapper, 1)` from `app.dodb.smd.eventstore.storage.postgres`
   with Jackson 3 and the event store's connection provider. Snapshot writes join the append transaction. Raise the revision when the state shape or replay semantics change.
-  Missing or stale snapshots fall back to replay. Retain the full stream and upcasters. Each interval crossing saves the final state of the batch.
+  Missing or stale snapshots fall back to replay. Retain the full stream and upcasters. Add `.orOn(TicketResolvedEvent.class)` to snapshot on a milestone too.
+  Each matching command saves its final state once. Early snapshots leave the interval boundaries unchanged.
 - Prefer sending a command. For direct operations use `aggregates.repository(Ticket.class, Ticket.State.class)` on the `Aggregates` bean.

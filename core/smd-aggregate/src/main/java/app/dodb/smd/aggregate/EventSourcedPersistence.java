@@ -51,9 +51,8 @@ record EventSourcedPersistence<S extends Record>(AggregateModel<S> model, Aggreg
     @Override
     public void save(Subject subject, long expectedVersion, S state, List<EventMessage<?>> events) {
         store.appendAndPublish(subject, expectedVersion, events, publisher);
-        var version = expectedVersion + events.size();
-        snapshots.filter(policy -> policy.due(expectedVersion, version)).ifPresent(policy -> {
-            var snapshot = new Snapshot<>(state, version, events.getLast().messageId());
+        snapshots.filter(policy -> policy.due(expectedVersion, events)).ifPresent(policy -> {
+            var snapshot = new Snapshot<>(state, expectedVersion + events.size(), events.getLast().messageId());
             // The stream append must succeed first, within the same transaction.
             transactionProvider().defer(() -> policy.store().save(subject, snapshot));
         });

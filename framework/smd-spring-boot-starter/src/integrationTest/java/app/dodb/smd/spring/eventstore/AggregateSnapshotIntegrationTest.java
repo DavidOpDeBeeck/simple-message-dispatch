@@ -150,7 +150,7 @@ class AggregateSnapshotIntegrationTest {
         @Bean
         AggregatesConfigurer accounts(EventStore events, SnapshotStore snapshots) {
             return spec -> spec
-                .aggregate(BankAccount.class).eventSourced(events, Snapshots.every(2, snapshots))
+                .aggregate(BankAccount.class).eventSourced(events, Snapshots.in(snapshots).every(2))
                 .anyAggregate().eventSourced(events);
         }
     }

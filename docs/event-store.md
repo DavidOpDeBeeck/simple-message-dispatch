@@ -219,14 +219,24 @@ SnapshotStore snapshots(ConnectionProvider connections, JsonMapper mapper) {
 
 @Bean
 AggregatesConfigurer aggregates(EventStore events, SnapshotStore snapshots) {
+    var tickets = Snapshots.in(snapshots)
+        .every(100)
+        .orOn(TicketResolvedEvent.class);
+
     return spec -> spec
-        .aggregate(Ticket.class).eventSourced(events, Snapshots.every(100, snapshots))
+        .aggregate(Ticket.class).eventSourced(events, tickets)
         .anyAggregate().eventSourced(events);
 }
 ```
 
-The example snapshots tickets each time a command crosses a multiple of 100 events. A command taking the stream from version 99 to 102 saves one snapshot at
-102. Commands that apply no events do no extra writes. To enable snapshots for all aggregates, pass the same policy to `anyAggregate().eventSourced(...)`.
+The example snapshots tickets when a command crosses a multiple of 100 events or applies a `TicketResolvedEvent`. Repeat `orOn` to include more event types.
+A type matches its subtypes too. An early snapshot at version 75 leaves the next scheduled snapshot at 100.
+
+SMD saves at most one snapshot per command, always with the final state and last event ID. A command taking the stream from version 99 to 102 saves one snapshot
+at 102 even if it resolves the ticket at 100. Commands that apply no events do no extra writes.
+
+For a fixed interval alone, `Snapshots.in(snapshots).every(100)` is equivalent to `Snapshots.every(100, snapshots)`. The interval must be positive.
+To enable snapshots for all aggregates, pass the same policy to `anyAggregate().eventSourced(...)`.
 
 SMD defers the snapshot write until its events have been appended, inside the command transaction. Failure of either write rolls back both.
 The PostgreSQL store keeps the highest version per subject and format revision. This prevents a caller's snapshot from replacing a newer one scheduled by a synchronous reaction.
@@ -236,7 +246,7 @@ the tail, then include pending events from the current transaction. An empty tai
 different event ID triggers a full replay. A mismatched aggregate ID, unreadable state or storage error fails the command.
 
 The last constructor argument is a positive format revision. Increase it when changing the record shape, transition semantics or historical event interpretation.
-New revisions start with full replay. The next interval crossing creates a fresh snapshot. Old revisions can be removed after all readers have switched.
+New revisions start with full replay. The next matching command creates a fresh snapshot. Old revisions can be removed after all readers have switched.
 Keep historical event types and upcasters available. Deleting snapshots must always be safe.
 
 Custom `SnapshotStore` implementations must load by subject and requested state type, participate in the event store transaction and ignore older saves.

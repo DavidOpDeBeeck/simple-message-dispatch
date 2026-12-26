@@ -164,10 +164,58 @@ class AggregateCommandHandlingTest {
 
     @Test
     void every_zeroInterval_reportsInvalidInterval() {
-        assertThatThrownBy(() -> Snapshots.every(0, new TicketSnapshots()))
+        assertThatThrownBy(() -> Snapshots.in(new TicketSnapshots()).every(0))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Snapshot interval")
             .hasMessageContaining("0");
+    }
+
+    @Test
+    void update_milestoneBeforeInterval_savesFinalStateAndLastEventOfBatch() {
+        var store = new TicketSnapshots();
+        var tickets = snapshottingTickets(Snapshots.in(store).every(100).orOn(TestTicketAssignedEvent.class));
+        tickets.create(creator -> creator.create(new TestTicketOpenedEvent(TICKET_ID, "Title")));
+        assertThat(store.writes).isZero();
+
+        tickets.update(TICKET_ID, ticket -> {
+            ticket.apply(new TestTicketAssignedEvent(TICKET_ID, "alice"));
+            return ticket.apply(new TestTicketResolvedEvent(TICKET_ID, "Done"));
+        });
+
+        assertThat(store.writes).isOne();
+        assertThat(store.saved).isEqualTo(new Snapshot<>(new TestTicket.State(TICKET_ID, TestTicketStatus.RESOLVED, "alice"),
+            3, eventStorage.events().getLast().eventId()));
+    }
+
+    @Test
+    void update_intervalAndMilestonesCoincide_writesOnlyOnce() {
+        var store = new TicketSnapshots();
+        var tickets = snapshottingTickets(Snapshots.in(store).every(2)
+            .orOn(TestTicketAssignedEvent.class)
+            .orOn(TestTicketResolvedEvent.class));
+        tickets.create(creator -> creator.create(new TestTicketOpenedEvent(TICKET_ID, "Title")));
+
+        tickets.update(TICKET_ID, ticket -> {
+            ticket.apply(new TestTicketAssignedEvent(TICKET_ID, "alice"));
+            return ticket.apply(new TestTicketResolvedEvent(TICKET_ID, "Done"));
+        });
+
+        assertThat(store.writes).isOne();
+        assertThat(store.saved.version()).isEqualTo(3);
+    }
+
+    @Test
+    void update_earlySnapshot_keepsOriginalIntervalBoundaries() {
+        var store = new TicketSnapshots();
+        var tickets = snapshottingTickets(Snapshots.in(store).every(3).orOn(TestTicketAssignedEvent.class));
+        tickets.create(creator -> creator.create(new TestTicketOpenedEvent(TICKET_ID, "Title")));
+        tickets.update(TICKET_ID, ticket -> ticket.apply(new TestTicketAssignedEvent(TICKET_ID, "alice")));
+        assertThat(store.saved.version()).isEqualTo(2);
+
+        tickets.update(TICKET_ID, ticket -> ticket.apply(new TestTicketResolvedEvent(TICKET_ID, "Done")));
+
+        assertThat(store.writes).isEqualTo(2);
+        assertThat(store.saved.version()).isEqualTo(3);
     }
 
     @Test
@@ -226,7 +274,11 @@ class AggregateCommandHandlingTest {
     }
 
     private AggregateRepository<TestTicket.State> snapshottingTickets(SnapshotStore store) {
-        var aggregates = new Aggregates(spec -> spec.anyAggregate().eventSourced(eventStore, Snapshots.every(1, store)),
+        return snapshottingTickets(Snapshots.every(1, store));
+    }
+
+    private AggregateRepository<TestTicket.State> snapshottingTickets(Snapshots snapshots) {
+        var aggregates = new Aggregates(spec -> spec.anyAggregate().eventSourced(eventStore, snapshots),
             eventBus(), new MetadataFactory(new SimplePrincipalProvider(), new SystemTimeProvider()));
         return aggregates.repository(TestTicket.class, TestTicket.State.class);
     }
@@ -234,6 +286,7 @@ class AggregateCommandHandlingTest {
     private static class TicketSnapshots implements SnapshotStore {
 
         private Snapshot<?> saved;
+        private int writes;
 
         @Override
         public <S extends Record> Optional<Snapshot<S>> load(Subject subject, Class<S> stateType) {
@@ -244,6 +297,7 @@ class AggregateCommandHandlingTest {
         @Override
         public void save(Subject subject, Snapshot<?> snapshot) {
             saved = snapshot;
+            writes++;
         }
     }
 
