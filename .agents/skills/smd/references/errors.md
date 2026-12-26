@@ -19,12 +19,12 @@ Search this section for a fragment of the message. "Startup" errors are thrown w
 | `metadata value parameter must be annotated with @MetadataValue`         | A `String` parameter without `@MetadataValue`                                           | Annotate it, or move the value into the payload                         |
 | `only parameters of type String can be annotated with @MetadataValue`    | `@MetadataValue` on a non-`String`                                                      | Take a `String` and parse it                                            |
 | `unsupported parameter types found`                                      | A collaborator as a parameter of a plain handler                                        | Inject it through the constructor                                       |
-| `return type mismatch`                                                   | Return type is not exactly `R`, a boxed `R` instead of its primitive, or an event handler returning a value | Return exactly `R`, `int` for `Integer`, `void` for events |
-| `method must not be static`                                              | Static event sourcing or aggregate command handler                                      | Make it an instance method                                              |
+| `return type mismatch` | Handler returned the wrong type | Return `void` for aggregate creation and ordinary event handlers. Return the state record for aggregate transitions. Otherwise match the command or query result. |
+| `Expected a static @AggregateCommandHandler` | Aggregate command handler declared as an instance method | Make the method public static |
 | `no processingConfig group found`                                        | `@EventHandler` without `@ProcessingGroup` on the method or class                       | Add `@ProcessingGroup(<layer constant>)`                                |
 | `Ambiguous command handlers found` / `Ambiguous query handlers found`    | Two handlers for one type, a supertype handler next to a subtype handler, or a `@CommandHandler` next to an aggregate's | Keep one handler per type |
 | `Event handlers with same order found`                                   | Two handlers in one group for the same event or a supertype                             | Merge them, set distinct `order`, or use separate groups                |
-| `No command handler found for` / `No query handler found for` (dispatch) | Handler outside the `@EnableSMD` packages, annotation missing, or an aggregate with the event store disabled | Fix the layer, the annotation, or `smd.event-store.enabled` |
+| `No command handler found for` / `No query handler found for` (dispatch) | Handler outside the `@EnableSMD` packages or annotation missing | Fix the layer or the annotation |
 | `IllegalAccessException ... cannot access a member of class` (dispatch)  | Handler class not public                                                                | Make the class public                                                   |
 | `NoSuchBeanDefinitionException` for a handler class (dispatch)           | Handler class is not a Spring bean, or has two beans                                    | Register exactly one bean                                               |
 
@@ -51,10 +51,15 @@ Search this section for a fragment of the message. "Startup" errors are thrown w
 
 | Message contains                                                          | When     | Cause                                                              | Fix                                                        |
 |---------------------------------------------------------------------------|----------|--------------------------------------------------------------------|------------------------------------------------------------|
-| `a no-argument constructor is required`                                   | startup  | No no-argument constructor                                         | Add a private one                                          |
-| `exactly one non-static @AggregateId field`                               | startup  | Zero or several `@AggregateId` fields on the class itself          | Declare exactly one                                        |
+| `expected exactly one nested @AggregateState record`                                   | startup  | Missing, duplicate or non-record state                                         | Declare one nested state record                                          |
+| `exactly one accessible @AggregateId record component`                               | startup  | Zero or several `@AggregateId` components on the state record          | Declare exactly one                                        |
+| `No persistence configured` | startup | An aggregate has no store | Configure `aggregate(Ticket.class).eventSourced(store)` or `anyAggregate().eventSourced(store)` |
+| `Missing @AggregateEventHandler` | startup or replay | A concrete event has no transition | Add a state method for it. Return `this` when the state stays the same. |
+| `Cannot change @AggregateId` | dispatch or replay | A transition returned a different ID | Preserve the current ID on every update |
+| `Expected AggregateContext with state` or `Expected AggregateCreator with state` | startup | Handler references a different state record | Use the aggregate's nested record as the first type argument |
 | `instead of @CommandHandler`                                              | startup  | `@CommandHandler` inside an `@Aggregate`                            | Use `@AggregateCommandHandler`                             |
-| `an @AggregateCommandHandler constructor must create the aggregate`       | startup  | No creating constructor                                            | Add an `@AggregateCommandHandler` constructor              |
+| `an @AggregateCommandHandler with AggregateCreator` | startup | No creation handler | Add a public static `void` handler taking `AggregateCreator` |
+| `Expected exactly one AggregateCreator or AggregateContext` | startup | Missing, repeated or mixed parameters | Take one creator for creation or one context for updates |
 | `a creating command must not declare @TargetAggregateId`                  | startup  | Creating command targets an ID                                     | Remove the annotation                                      |
 | `a creating command must return the @AggregateId`                         | startup  | Creating command's `R` differs from the `@AggregateId` type         | Use `Command<UUID>` for a `UUID` ID                         |
 | `the command must declare @TargetAggregateId`                             | startup  | Changing command without `@TargetAggregateId`                       | Annotate the ID component                                  |
@@ -62,9 +67,10 @@ Search this section for a fragment of the message. "Startup" errors are thrown w
 | `Duplicate aggregate type name`                                           | startup  | Two `@Aggregate`s with one name                                    | Unique names                                               |
 | `Aggregate not found` (`AggregateNotFoundException`)                      | dispatch | No events for the ID: wrong ID, creation rolled back, created in an outer transaction not yet committed when using `doInNewTransaction`, or the `@Aggregate` name changed | Map to `404`; never rename aggregates      |
 | `Aggregate was changed concurrently` (`ConcurrentAggregateChangeException`) | commit | Another transaction stored the same version first, or a second creation with an existing ID; never a change earlier in the same transaction | Map to `409` or resend; check existence before creating |
-| `no events were applied, so there is no stream to store`                  | dispatch | Creating constructor applied no event                              | Apply the creation event                                   |
-| `@AggregateId is null after applying the creation events`                 | dispatch | No `@EventSourcingHandler` assigns the ID                           | Assign it from the creation event                          |
-| `events can only be applied while the command handler runs`               | dispatch | `AggregateEvents` used after the handler returned                   | Apply only inside the handler                              |
+| `no events were applied` | dispatch | Handler returned without creating the aggregate | Call `creator.create(event)` once |
+| `AggregateCreator.create may only be called once` | dispatch | Handler tried to create the aggregate twice | Apply later events through the returned context |
+| `@AggregateId is null after applying the creation events`                 | dispatch | No `@AggregateEventHandler` assigns the ID                           | Assign it from the creation event                          |
+| `Aggregate context may only be used`               | dispatch | Creator or context used after the handler returned                   | Apply only inside the handler                              |
 
 **Event types and serialization**
 
@@ -98,7 +104,7 @@ Search this section for a fragment of the message. "Startup" errors are thrown w
 | `SMD test scoped beans can only be used while a test is being executed` | A stub used outside the test thread, such as from an async or durable group | Make the layer's groups `sync()` in the test                         |
 | `NoUniqueBeanDefinitionException` for `ProcessingGroupsConfigurer` | Two configurers in an `@EnableSMDStubs` context                               | Load one layer, or replace the configurers with one test bean       |
 | `Missing aggregate collaborator`                                 | Aggregate collaborator not registered on the fixture                           | `AggregateTestFixture.builder(...).collaborator(Type.class, fake)`   |
-| `an @EventSourcingHandler must assign the @AggregateId` (given)  | The given events do not start with the creation event                          | Start `given(...)` with it                                          |
+| `a static creation @AggregateEventHandler` (given)  | The given events do not start with the creation event                          | Start `given(...)` with it                                          |
 | `but the command failed`                                         | The command threw; the cause holds the real exception                          | Fix the handler, or expect the exception                            |
 
 Logged, not thrown: `Event processing failed: processingGroup=... retry=<n>/<max>` and `Event abandoned (retries exhausted)` for event-store groups, `Durable delivery

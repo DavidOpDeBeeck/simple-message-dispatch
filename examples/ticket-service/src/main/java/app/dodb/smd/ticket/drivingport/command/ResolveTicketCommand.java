@@ -1,7 +1,7 @@
 package app.dodb.smd.ticket.drivingport.command;
 
+import app.dodb.smd.aggregate.TargetAggregateId;
 import app.dodb.smd.api.command.Command;
-import app.dodb.smd.eventstore.aggregate.TargetAggregateId;
 import app.dodb.smd.ticket.drivingport.Require;
 
 import java.util.UUID;

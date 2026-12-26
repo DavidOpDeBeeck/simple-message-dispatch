@@ -126,7 +126,7 @@ diagnostics. Never put business decisions in an interceptor. SMD already install
 | Write non-idempotent `INSERT`s in a durable projection                   | Key on the event's `MessageId` with `ON CONFLICT DO NOTHING`                 |
 | Change a released event record's fields                                  | New versioned type name and an `EventUpcaster`                               |
 | Rely on class names as event type names                                  | `StaticEventTypeResolver` with versioned names                               |
-| Set state in an `@AggregateCommandHandler`                               | Apply an event and set state in its `@EventSourcingHandler`                  |
+| Set state in an `@AggregateCommandHandler`                               | Apply an event and return the next record in its `@AggregateEventHandler`                  |
 | Use `anyProcessingGroup()` in production configuration                   | Name every group in its layer's configurer                                   |
 | Share one durable dispatcher between groups                              | One dispatcher per group                                                     |
 | Rename a processing group, dispatcher, or `@Aggregate` name casually     | Treat them as stored identifiers ([11.9](playbooks.md#119-rename-or-remove-a-processing-group)) |

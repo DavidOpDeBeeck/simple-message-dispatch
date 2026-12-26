@@ -1,14 +1,22 @@
 package app.dodb.smd.spring.eventstore;
 
+import app.dodb.smd.aggregate.AggregateNotFoundException;
+import app.dodb.smd.aggregate.AggregatesConfigurer;
+import app.dodb.smd.aggregate.ConcurrentAggregateChangeException;
 import app.dodb.smd.api.command.CommandGateway;
+import app.dodb.smd.api.event.EventPublisher;
 import app.dodb.smd.api.event.Subject;
 import app.dodb.smd.api.framework.TransactionProvider;
-import app.dodb.smd.eventstore.aggregate.AggregateNotFoundException;
-import app.dodb.smd.eventstore.aggregate.ConcurrentAggregateChangeException;
+import app.dodb.smd.eventstore.EventStore;
+import app.dodb.smd.eventstore.EventStoreConfig;
 import app.dodb.smd.eventstore.storage.StoredEvent;
+import app.dodb.smd.eventstore.storage.inmemory.InMemoryEventSequenceStore;
+import app.dodb.smd.eventstore.storage.inmemory.InMemoryEventStorage;
+import app.dodb.smd.eventstore.storage.inmemory.InMemoryTokenStore;
 import app.dodb.smd.spring.ManualPollingScheduler;
 import app.dodb.smd.spring.eventstore.aggregate.AggregateTestConfiguration;
 import app.dodb.smd.spring.eventstore.aggregate.AuditLog;
+import app.dodb.smd.spring.eventstore.aggregate.BankAccount;
 import app.dodb.smd.spring.eventstore.aggregate.BankAccountOpenedEvent;
 import app.dodb.smd.spring.eventstore.aggregate.DepositMoneyCommand;
 import app.dodb.smd.spring.eventstore.aggregate.MoneyDepositedEvent;
@@ -17,6 +25,9 @@ import app.dodb.smd.spring.eventstore.aggregate.OpenBankAccountCommand;
 import app.dodb.smd.test.EventSubscriberStub;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.NoSuchBeanDefinitionException;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 
 import java.util.List;
 import java.util.Optional;
@@ -272,6 +283,57 @@ class EventSourcedAggregateIntegrationTest {
                 var account = new Subject(BANK_ACCOUNT, ACCOUNT_ID.toString());
                 assertThat(subjects).containsExactly(account, account);
             }
+        }
+    }
+
+    @Test
+    void send_multipleStores_usesSelectedStreamAndKeepsOrdinaryEventsInPrimaryStore() {
+        try (var fixture = eventStoreTestFixture()
+            .configuration(AggregateTestConfiguration.class)
+            .configuration(SeparateStores.class)
+            .properties(SCHEDULING_DISABLED)
+            .start()) {
+            var gateway = fixture.bean(CommandGateway.class);
+            gateway.send(new OpenBankAccountCommand(ACCOUNT_ID));
+
+            long balance = gateway.send(new DepositMoneyCommand(ACCOUNT_ID, 20));
+            fixture.bean(EventPublisher.class).publish(new BankAccountOpenedEvent(ACCOUNT_ID));
+
+            assertThat(balance).isEqualTo(20);
+            var accountStore = fixture.beansOfType(EventStore.class).get("accountStore");
+            assertThat(accountStore.loadSubjectStream(new Subject(BANK_ACCOUNT, ACCOUNT_ID.toString()))).hasSize(2);
+            assertThat(fixture.storedEvents()).singleElement().satisfies(event -> assertThat(event.subjectVersion()).isEmpty());
+        }
+    }
+
+    static class SeparateStores {
+
+        @Bean
+        @Primary
+        EventStore primaryStore(EventStoreConfig config) {
+            return new EventStore(config);
+        }
+
+        @Bean
+        EventStore accountStore(EventStoreConfig config) {
+            return new EventStore(EventStoreConfig.withDefaults()
+                .eventStorage(new InMemoryEventStorage())
+                .eventSerializer(config.getEventSerializer())
+                .transactionProvider(config.getTransactionProvider())
+                .tokenStore(new InMemoryTokenStore())
+                .eventSequenceStore(new InMemoryEventSequenceStore())
+                .schedulingConfig(config.getSchedulingConfig())
+                .build());
+        }
+
+        @Bean
+        AggregatesConfigurer accounts(@Qualifier("accountStore") EventStore store) {
+            return spec -> spec.aggregate(BankAccount.class).eventSourced(store);
+        }
+
+        @Bean
+        AggregatesConfigurer remainingAggregates(EventStore store) {
+            return spec -> spec.anyAggregate().eventSourced(store);
         }
     }
 

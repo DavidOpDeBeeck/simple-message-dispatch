@@ -42,6 +42,9 @@ class TicketTest {
 }
 ```
 
+Use `fixture.givenState(new Ticket.State(TICKET_ID, OPEN))` to start at a known state, then optionally chain `.given(...)` to apply subsequent events.
+Use `.expectState(new Ticket.State(TICKET_ID, ASSIGNED))` for record equality or `.expectStateSatisfying(Ticket.State.class, assertions)` for selected properties.
+
 Other steps: `givenCommands(...)`, `expectNoEvents()`, `expectState(...)`, and `expectEventsSatisfying(...)` or `expectResultSatisfying(...)` for generated values. Configure
 collaborators, time, the principal, or the application's `EventSerializer` with `AggregateTestFixture.builder(Ticket.class)`.
 

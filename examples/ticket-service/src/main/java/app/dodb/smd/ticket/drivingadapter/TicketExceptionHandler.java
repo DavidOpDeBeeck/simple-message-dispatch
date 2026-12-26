@@ -1,7 +1,7 @@
 package app.dodb.smd.ticket.drivingadapter;
 
-import app.dodb.smd.eventstore.aggregate.AggregateNotFoundException;
-import app.dodb.smd.eventstore.aggregate.ConcurrentAggregateChangeException;
+import app.dodb.smd.aggregate.AggregateNotFoundException;
+import app.dodb.smd.aggregate.ConcurrentAggregateChangeException;
 import app.dodb.smd.ticket.domain.InvalidTicketTransitionException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;

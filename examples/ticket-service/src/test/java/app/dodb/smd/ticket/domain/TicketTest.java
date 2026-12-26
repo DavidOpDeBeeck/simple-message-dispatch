@@ -1,7 +1,7 @@
 package app.dodb.smd.ticket.domain;
 
-import app.dodb.smd.eventstore.aggregate.AggregateNotFoundException;
-import app.dodb.smd.eventstore.aggregate.AggregateTestFixture;
+import app.dodb.smd.aggregate.AggregateNotFoundException;
+import app.dodb.smd.aggregate.AggregateTestFixture;
 import app.dodb.smd.ticket.drivingport.command.AssignTicketCommand;
 import app.dodb.smd.ticket.drivingport.command.OpenTicketCommand;
 import app.dodb.smd.ticket.drivingport.command.ResolveTicketCommand;
@@ -12,6 +12,9 @@ import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
 
+import static app.dodb.smd.ticket.drivingport.transferobject.TicketStatus.ASSIGNED;
+import static app.dodb.smd.ticket.drivingport.transferobject.TicketStatus.OPEN;
+import static app.dodb.smd.ticket.drivingport.transferobject.TicketStatus.RESOLVED;
 import static app.dodb.smd.ticket.test.TicketTestConstants.TICKET_ASSIGNEE;
 import static app.dodb.smd.ticket.test.TicketTestConstants.TICKET_DESCRIPTION;
 import static app.dodb.smd.ticket.test.TicketTestConstants.TICKET_RESOLUTION;
@@ -39,16 +42,17 @@ class TicketTest {
         fixture.given(new TicketOpenedEvent(TICKET_ID, TICKET_TITLE, TICKET_DESCRIPTION))
             .when(new AssignTicketCommand(TICKET_ID, TICKET_ASSIGNEE))
             .expectEvents(new TicketAssignedEvent(TICKET_ID, TICKET_ASSIGNEE))
+            .expectState(new Ticket.State(TICKET_ID, ASSIGNED))
             .expectResult(TICKET_ID);
     }
 
     @Test
     void resolveTicketCommand_assignedTicket_appendsResolvedEvent() {
-        fixture.given(
-                new TicketOpenedEvent(TICKET_ID, TICKET_TITLE, TICKET_DESCRIPTION),
-                new TicketAssignedEvent(TICKET_ID, TICKET_ASSIGNEE))
+        fixture.givenState(new Ticket.State(TICKET_ID, OPEN))
+            .given(new TicketAssignedEvent(TICKET_ID, TICKET_ASSIGNEE))
             .when(new ResolveTicketCommand(TICKET_ID, TICKET_RESOLUTION))
             .expectEvents(new TicketResolvedEvent(TICKET_ID, TICKET_RESOLUTION))
+            .expectState(new Ticket.State(TICKET_ID, RESOLVED))
             .expectResult(TICKET_ID);
     }
 

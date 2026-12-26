@@ -61,7 +61,7 @@ The other concepts:
   async-await, fire-and-forget, the PostgreSQL **event store**, and PostgreSQL **durable dispatchers**.
 - **Route**: an `EventRoute` moves events from a source to a sink without a handler, for example from a durable dispatcher to a broker.
 - **Subject**: what an event is about, a type and an ID. Durable media deliver the events of one subject in order.
-- **Aggregate**: an `@Aggregate` class whose state is rebuilt from its own stored events and that handles its own commands.
+- **Aggregate**: a stateless `@Aggregate` class with public static command handlers. Use `AggregateCreator` for creation and `AggregateContext` for commands with a `@TargetAggregateId`. Its nested `@AggregateState` record rebuilds state through `@AggregateEventHandler` methods.
 - **Interceptor**: code that wraps a bus, sink, or processing group, for cross-cutting concerns.
 
 SMD does **not** provide, so do not invent APIs for:
@@ -111,7 +111,7 @@ Each rule ends with its reason.
   durable dispatcher inlets join it. Everything commits or rolls back together.
 - The event store and durable dispatchers write when the outermost transaction commits, after the handlers and `sync()` groups ran. Their failures, such as an unmapped
   event type or `ConcurrentAggregateChangeException`, therefore surface at the end of `send(...)` or `publish(...)`, and a nested `send(...)` cannot catch them.
-  The event store serializes when the event is published, so its serialization errors surface at `publish`.
+  The event store serializes ordinary events at publication. For aggregates it serializes the whole command batch before publishing its first event.
 - A command sees the changes made to its aggregate earlier in the same transaction, such as by a `sync()` policy reacting to the creation event.
 - Durable groups handle events later, in batches, each batch in its own transaction together with the group's progress.
 - Never start your own transaction around a gateway call to bundle several commands. One command is one unit of work.

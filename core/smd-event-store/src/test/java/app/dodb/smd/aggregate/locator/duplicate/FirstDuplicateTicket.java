@@ -1,0 +1,31 @@
+package app.dodb.smd.aggregate.locator.duplicate;
+
+import app.dodb.smd.aggregate.Aggregate;
+import app.dodb.smd.aggregate.AggregateCommandHandler;
+import app.dodb.smd.aggregate.AggregateCreator;
+import app.dodb.smd.aggregate.AggregateEventHandler;
+import app.dodb.smd.aggregate.AggregateId;
+import app.dodb.smd.aggregate.AggregateState;
+import app.dodb.smd.aggregate.OpenTestTicketCommand;
+import app.dodb.smd.aggregate.TestTicketOpenedEvent;
+import app.dodb.smd.api.event.Event;
+
+import java.util.UUID;
+
+@Aggregate("duplicate-ticket")
+public class FirstDuplicateTicket {
+
+    @AggregateCommandHandler
+    public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
+        creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
+    }
+
+    @AggregateState
+    record State(@AggregateId UUID ticketId) {
+
+        @AggregateEventHandler
+        static State on(TestTicketOpenedEvent event) {
+            return new State(event.ticketId());
+        }
+    }
+}

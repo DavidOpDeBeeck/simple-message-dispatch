@@ -2,19 +2,22 @@
 
 ## 2. Setup
 
+This checkout targets the local `0.0.15-SNAPSHOT` build. Publish the library with `./gradlew publishToMavenLocal` before building the example.
+
 ```kotlin
 repositories {
+    mavenLocal()
     mavenCentral()
 }
 
 dependencies {
-    implementation("app.dodb:smd-spring-boot-starter:0.0.14")
+    implementation("app.dodb:smd-spring-boot-starter:0.0.15-SNAPSHOT")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
-    testImplementation("app.dodb:smd-spring-boot-starter-test:0.0.14")
+    testImplementation("app.dodb:smd-spring-boot-starter-test:0.0.15-SNAPSHOT")
 }
 ```
 
-The starter includes the core API, the event store, durable delivery, serialization, and OpenTelemetry. The test starter includes `smd-test` and `smd-event-store-test`.
+The starter includes the core API, the event store, durable delivery, serialization, and OpenTelemetry. The test starter includes `smd-test` and `smd-aggregate-test`.
 
 The event store and durable delivery need PostgreSQL 15+, a `DataSource`, and their schemas:
 
@@ -34,7 +37,7 @@ Copy each schema into a versioned Flyway migration. SMD never applies them:
 | Event store      | https://github.com/DavidOpDeBeeck/simple-message-dispatch/blob/main/core/smd-event-store/src/main/resources/db/smd/event-store-schema.sql             |
 | Durable delivery | https://github.com/DavidOpDeBeeck/simple-message-dispatch/blob/main/core/smd-durable-delivery/src/main/resources/db/smd/durable-delivery-schema.sql |
 
-Use the schema of the tag that matches the SMD version, for example `blob/0.0.14/...`, when `main` has moved on. Then enable the features:
+Use the schema of the tag that matches the SMD version, for example `blob/0.0.15-SNAPSHOT/...`, when `main` has moved on. Then enable the features:
 
 ```yaml
 smd:

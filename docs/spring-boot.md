@@ -73,7 +73,7 @@ same named group twice.
 Use `.source(eventSource)` to attach an input to a group, or `.medium(eventMedium)` to also send published events to its inlet. See
 [Event Delivery](core-api.md#event-delivery) for the underlying contracts.
 
-Enabling the event store automatically registers `eventStore.inlet()` as a sink with the default publisher. Route durable groups explicitly through `.source(eventStore.outlet())` as shown in
+With a single or primary store, enabling the event store registers `eventStore.inlet()` as a sink with the default publisher. Route durable groups explicitly through `.source(eventStore.outlet())` as shown in
 [Event Sourcing](event-store.md); enabling storage does not select processing groups.
 
 ## Customize Bus Specs

@@ -11,8 +11,9 @@ integration.
 |--------------------------------|-------------------------------------------------------------|-------------------------------------------------------------------|
 | `smd-api`                      | Core command, query, event, metadata, and bus APIs          | [Core API](docs/core-api.md)                                      |
 | `smd-serialization`            | Event serializers, type resolvers, and the Jackson module   | [Event Sourcing](docs/event-store.md#use-stable-event-type-names) |
-| `smd-event-store`              | Event-sourced aggregates and the PostgreSQL 15+ event store | [Event Sourcing](docs/event-store.md)                             |
-| `smd-event-store-test`         | Given-when-then aggregate test fixture                      | [Event Sourcing](docs/event-store.md#test-aggregates)             |
+| `smd-aggregate`                | Aggregate command handlers, state records and transitions  | [Aggregates](docs/event-store.md#event-sourced-aggregates)       |
+| `smd-event-store`              | PostgreSQL 15+ event storage and delivery                  | [Event Sourcing](docs/event-store.md)                             |
+| `smd-aggregate-test`         | Given-when-then aggregate test fixture                      | [Event Sourcing](docs/event-store.md#test-aggregates)             |
 | `smd-test`                     | Test helpers and gateway/publisher stubs                    | [Testing Guide](docs/testing.md)                                  |
 | `smd-opentelemetry`            | OpenTelemetry spans for every bus invocation                | [OpenTelemetry](docs/opentelemetry.md)                            |
 | `smd-durable-delivery`         | PostgreSQL durable event dispatcher                         | [Durable Delivery](docs/durable-delivery.md)                      |
@@ -21,9 +22,12 @@ integration.
 
 ## Install
 
-Add `mavenCentral()` and choose one of these starting points.
+The aggregate changes on this branch require the local `0.0.15-SNAPSHOT` build. Run `./gradlew publishToMavenLocal`, add `mavenLocal()` and use that version
+for all SMD dependencies. The standalone fixture artifact is now `smd-aggregate-test`. See the [migration notes](CHANGELOG.md#unreleased).
 
-For Spring Boot, add the starter. It already exposes the core API, event-sourcing, durable-delivery, and OpenTelemetry modules, and its test module exposes `smd-test` and `smd-event-store-test`:
+For the published 0.0.14 release, add `mavenCentral()` and choose one of these starting points.
+
+For Spring Boot, add the starter. It already exposes the core API, event-sourcing, durable-delivery, and OpenTelemetry modules, and its test module exposes the aggregate fixture and `smd-test`:
 
 ```kotlin
 repositories {

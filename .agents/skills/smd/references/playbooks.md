@@ -30,7 +30,8 @@ Each playbook lists the steps in order. Verify with the tests of [12](testing.md
 
 1. Add the record in `drivingport.command` with `@TargetAggregateId` on the aggregate ID, unless it creates the aggregate.
 2. Add the event record in `drivingport.event`: add it to the subject's sealed interface and map its type name in the `StaticEventTypeResolver`.
-3. Add the `@AggregateCommandHandler` that validates and applies the event, and the `@EventSourcingHandler` that changes state.
+3. Use a public static `@AggregateCommandHandler`. Call `creator.create(event)` once in a `void` creation handler or `context.apply(event)` for an update. Only update commands declare `@TargetAggregateId`.
+   Add the corresponding `@AggregateEventHandler` on the state record, static for the initial transition and an instance method for later transitions.
 4. Add `AggregateTestFixture` tests: the event applied, the result, and each rejection.
 5. Update the projections that must show the change, then their integration tests.
 6. Add the driving adapter endpoint that sends the command and queries the result.

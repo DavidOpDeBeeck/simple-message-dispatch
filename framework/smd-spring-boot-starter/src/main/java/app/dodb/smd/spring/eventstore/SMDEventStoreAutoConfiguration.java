@@ -1,17 +1,10 @@
 package app.dodb.smd.spring.eventstore;
 
-import app.dodb.smd.api.command.CommandHandlerLocator;
-import app.dodb.smd.api.event.EventPublisher;
+import app.dodb.smd.aggregate.AggregatesConfigurer;
 import app.dodb.smd.api.framework.ConnectionProvider;
-import app.dodb.smd.api.framework.ObjectCreator;
 import app.dodb.smd.api.framework.TransactionProvider;
-import app.dodb.smd.api.metadata.MetadataFactory;
-import app.dodb.smd.api.metadata.principal.PrincipalProvider;
-import app.dodb.smd.api.metadata.time.TimeProvider;
 import app.dodb.smd.eventstore.EventStore;
 import app.dodb.smd.eventstore.EventStoreConfig;
-import app.dodb.smd.eventstore.aggregate.EventSourcedAggregates;
-import app.dodb.smd.eventstore.aggregate.PackageBasedAggregateLocator;
 import app.dodb.smd.eventstore.processing.EventSequenceStore;
 import app.dodb.smd.eventstore.processing.TokenStore;
 import app.dodb.smd.eventstore.storage.EventStorage;
@@ -21,19 +14,19 @@ import app.dodb.smd.eventstore.storage.postgres.PostgresTokenStore;
 import app.dodb.smd.serialization.EventSerializer;
 import app.dodb.smd.spring.EventBusSpecCustomizer;
 import app.dodb.smd.spring.SMDAutoConfiguration;
-import app.dodb.smd.spring.SMDProperties;
 import app.dodb.smd.spring.SpringConnectionProvider;
 import app.dodb.smd.spring.serialization.SMDEventSerializationConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnSingleCandidate;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 
-import javax.sql.DataSource;
 import java.util.List;
+import javax.sql.DataSource;
 
 import static java.util.concurrent.Executors.newScheduledThreadPool;
 
@@ -105,27 +98,18 @@ public class SMDEventStoreAutoConfiguration {
     }
 
     @Bean
+    @ConditionalOnSingleCandidate(EventStore.class)
     public EventBusSpecCustomizer eventStoreSinkEventBusSpecCustomizer(EventStore eventStore) {
         return spec -> spec.sinks(eventStore.inlet());
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public EventSourcedAggregates eventSourcedAggregates(EventStore eventStore,
-                                                         EventPublisher eventPublisher,
-                                                         PrincipalProvider principalProvider,
-                                                         TimeProvider timeProvider) {
-        return new EventSourcedAggregates(eventStore, eventPublisher, new MetadataFactory(principalProvider, timeProvider));
-    }
-
-    @Bean
-    public CommandHandlerLocator aggregateCommandHandlerLocator(List<SMDProperties> properties,
-                                                                EventSourcedAggregates eventSourcedAggregates,
-                                                                ObjectCreator objectCreator) {
-        var packages = properties.stream()
-            .map(SMDProperties::packages)
-            .flatMap(List::stream)
-            .toList();
-        return new PackageBasedAggregateLocator(packages, eventSourcedAggregates, objectCreator);
+    public AggregatesConfigurer aggregatesConfigurer(List<EventStore> stores) {
+        if (stores.size() != 1) {
+            throw new IllegalArgumentException("Expected one EventStore, found " + stores.size()
+                + ". Provide an AggregatesConfigurer to select a store for each aggregate.");
+        }
+        return AggregatesConfigurer.eventSourced(stores.getFirst());
     }
 }

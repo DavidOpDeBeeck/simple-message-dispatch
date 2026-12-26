@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Breaking change for aggregates. Move imports to `app.dodb.smd.aggregate` and make every `@AggregateCommandHandler` a public static method.
+  Move state into a nested `@AggregateState` record and put `@AggregateId` on its ID. Replace creation constructors with `void` handlers taking `AggregateCreator<State, E>`.
+  Call `creator.create(event)` once to obtain a live context. The command bus returns the ID from the resulting state.
+  Update handlers take `AggregateContext<State, E>`. Only update commands declare `@TargetAggregateId`.
+  Replace `@EventSourcingHandler` with state-returning `@AggregateEventHandler` methods. A static event handler creates the initial state. Include a transition for every historical event, returning
+  `this` for unchanged state. Existing stream names, IDs, event payloads and database schemas can stay unchanged.
+- Choose event stores with `AggregatesConfigurer`. The selected store stages the entire command batch before synchronous listeners run. Use `Aggregates` for direct repository access.
+- The fixture moved from `smd-event-store-test` to `smd-aggregate-test`. Use `givenState` with optional subsequent `given` events, `expectState(record)` and `expectStateSatisfying(type, assertions)`.
+
 ## [0.0.14] - 2026-11-11
 
 - An aggregate command now sees changes made to its aggregate earlier in the same transaction, so several commands to one aggregate in one transaction succeed.

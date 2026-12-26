@@ -1,8 +1,8 @@
 package app.dodb.smd.eventstore.storage.inmemory;
 
+import app.dodb.smd.aggregate.ConcurrentAggregateChangeException;
 import app.dodb.smd.api.event.Subject;
 import app.dodb.smd.api.message.MessageId;
-import app.dodb.smd.eventstore.aggregate.ConcurrentAggregateChangeException;
 import app.dodb.smd.eventstore.storage.Cursor;
 import app.dodb.smd.eventstore.storage.EventStorage;
 import app.dodb.smd.eventstore.storage.EventStorageException;

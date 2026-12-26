@@ -3,7 +3,7 @@
 `smd-event-store` keeps events in PostgreSQL 15+ as the record of what happened. [Aggregates](#event-sourced-aggregates) rebuild their state from their own events, and
 processing groups build projections from the same events. The module is included in the Spring Boot starter.
 
-An `EventStore` is an `EventMedium`: its inlet stores every published event in the publisher's transaction, and its outlet polls the store and delivers the events to each
+An `EventStore` is an `EventMedium`: its inlet stores ordinary events in the publisher's transaction, and its outlet polls the store and delivers the events to each
 subscribed processing group. Unlike a [durable event dispatcher](durable-delivery.md), the store keeps every event, so a new processing group starts at the first one.
 
 ## Guarantees
@@ -69,89 +69,88 @@ Publishing stores events inside the publishing transaction. The scheduler polls 
 
 ## Event-Sourced Aggregates
 
-An `@Aggregate` keeps its state as a stream of events in the store instead of in its own table, and handles its own commands. For every command, SMD loads the aggregate's
-stream, replays it, calls the command handler, and appends the events the handler applies:
+An `@Aggregate` groups public static command handlers. SMD never constructs the aggregate. Its nested `@AggregateState` record holds the current state.
+The record's event handlers return the next state both during command handling and replay. Import the aggregate API from `app.dodb.smd.aggregate`.
 
 ```java
 @Aggregate("ticket")
 public class Ticket {
 
-    @AggregateId
-    private UUID ticketId;
-    private TicketStatus status;
-
-    private Ticket() {
+    @AggregateCommandHandler
+    public static void handle(OpenTicketCommand command, AggregateCreator<State, TicketEvent> creator) {
+        creator.create(new TicketOpenedEvent(UUID.randomUUID(), command.title(), command.description()));
     }
 
     @AggregateCommandHandler
-    public Ticket(OpenTicketCommand command, AggregateEvents<TicketEvent> events) {
-        events.apply(new TicketOpenedEvent(UUID.randomUUID(), command.title()));
+    public static UUID handle(AssignTicketCommand command, AggregateContext<State, TicketEvent> ticket) {
+        var state = ticket.state();
+        state.requireStatus(OPEN, "assign");
+        return ticket.apply(new TicketAssignedEvent(state.ticketId(), command.assignee())).ticketId();
     }
 
     @AggregateCommandHandler
-    public UUID handle(AssignTicketCommand command, AggregateEvents<TicketEvent> events) {
-        if (status != TicketStatus.OPEN) {
-            throw new InvalidTicketTransitionException(ticketId, status);
+    public static UUID handle(ResolveTicketCommand command, AggregateContext<State, TicketEvent> ticket) {
+        var state = ticket.state();
+        state.requireStatus(ASSIGNED, "resolve");
+        return ticket.apply(new TicketResolvedEvent(state.ticketId(), command.resolution())).ticketId();
+    }
+
+    @AggregateState
+    public record State(@AggregateId UUID ticketId, TicketStatus status) {
+
+        public State {
+            requireNonNull(ticketId);
+            requireNonNull(status);
         }
-        events.apply(new TicketAssignedEvent(ticketId, command.assignee()));
-        return ticketId;
+
+        @AggregateEventHandler
+        static State on(TicketOpenedEvent event) {
+            return new State(event.ticketId(), OPEN);
+        }
+
+        @AggregateEventHandler
+        State on(TicketAssignedEvent event) {
+            return new State(ticketId, ASSIGNED);
+        }
+
+        @AggregateEventHandler
+        State on(TicketResolvedEvent event) {
+            return new State(ticketId, RESOLVED);
+        }
+
+        private void requireStatus(TicketStatus expected, String operation) {
+            if (status != expected) {
+                throw new InvalidTicketTransitionException(ticketId, status, operation, expected);
+            }
+        }
     }
-
-    @EventSourcingHandler
-    void on(TicketOpenedEvent event) {
-        ticketId = event.ticketId();
-        status = TicketStatus.OPEN;
-    }
-
-    @EventSourcingHandler
-    void on(TicketAssignedEvent event) {
-        status = TicketStatus.ASSIGNED;
-    }
-}
-
-public record OpenTicketCommand(String title) implements Command<UUID> {
-}
-
-public record AssignTicketCommand(@TargetAggregateId UUID ticketId, String assignee) implements Command<UUID> {
 }
 ```
 
-| Annotation                 | Target                             | Meaning                                                                         |
-|----------------------------|------------------------------------|---------------------------------------------------------------------------------|
-| `@Aggregate("ticket")`     | class                              | Event-sourced aggregate. The name is stored with every event and must be stable |
-| `@AggregateId`             | field                              | Identity of the aggregate. With the name, it is the subject of its events       |
-| `@AggregateCommandHandler` | constructor or method              | A constructor creates the aggregate; a method handles later commands            |
-| `@TargetAggregateId`       | command record component or method | Selects the aggregate a later command changes                                   |
-| `@EventSourcingHandler`    | method                             | Applies an event to the aggregate's state                                       |
+- Keep the `@Aggregate` name stable. It identifies the stream together with the value of the single `@AggregateId` record component.
+- Each `@AggregateCommandHandler` takes exactly one of `AggregateCreator` or `AggregateContext`. SMD checks this pairing with the command during discovery.
+- For creation, use a `void` handler with `AggregateCreator<State, TicketEvent>`. The command implements `Command<UUID>` for a UUID ID and omits `@TargetAggregateId`.
+  Call `creator.create(event)` exactly once. It applies the first event and returns an `AggregateContext` for any further decisions and events.
+  The command bus returns the resulting state's `@AggregateId`.
+- For updates, take `AggregateContext<State, TicketEvent>`. The command must declare one `@TargetAggregateId` with the same type as the ID.
+  SMD loads the state before invoking the handler. An unknown ID fails with `AggregateNotFoundException`.
+- Both objects belong to one command on the handler thread. Each `apply(event)` immediately returns the new state. Call `state()` on the context to read the latest state.
+  An earlier record still represents the earlier state. Keep its components immutable, including nested collections.
+- Create state with a static `@AggregateEventHandler`. All later transitions use instance methods and must preserve the ID. Every event needs a handler.
+  Return `this` for an event that leaves state unchanged. SMD checks concrete members of sealed event families declared on either parameter during discovery.
+  Other events are checked when applied. Keep transitions deterministic and free of side effects because replay invokes them again.
+- Use `@AggregateCommandHandler` for decisions. A handler can take metadata and collaborators as additional parameters. A collaborator can supply facts for a decision.
+  Capture those facts in the events so replay does not query collaborators.
 
-### Write Aggregates
-
-- **Creating:** an `@AggregateCommandHandler` constructor applies at least one event, and an `@EventSourcingHandler` for those events assigns the `@AggregateId`. The command
-  returns the new ID, so its result type matches the `@AggregateId` field, and it has no `@TargetAggregateId`.
-- **Changing:** an `@AggregateCommandHandler` method handles a command whose `@TargetAggregateId` has the `@AggregateId` type. A command for an unknown aggregate fails with
-  `AggregateNotFoundException`.
-- **Replaying:** the aggregate needs a no-argument constructor of any visibility. Keep `@EventSourcingHandler` methods free of side effects, because they run on every replay.
-- `events.apply(event)` in a method updates the state immediately; in the constructor it takes effect once the constructor returns.
-- Use `@AggregateCommandHandler`, not `@CommandHandler`, in an aggregate.
-
-Aggregate command handlers take the parameters of a `@CommandHandler`, plus `AggregateEvents`. Event sourcing handlers take the parameters of an `@EventHandler` and, like
-event handlers, also receive subtypes of their event; order several matching handlers with `@EventSourcingHandler(order = ...)`.
-
-Aggregate command handlers can also take collaborators, such as a domain service. SMD resolves every other parameter through the `ObjectCreator`, which in Spring Boot is
-the bean of that type:
-
-```java
-@AggregateCommandHandler
-public UUID handle(AssignTicketCommand command, AssigneeDirectory assignees, AggregateEvents<TicketEvent> events) {
-    events.apply(new TicketAssignedEvent(ticketId, assignees.require(command.assignee())));
-    return ticketId;
-}
-```
+Handlers accept the same metadata parameters as ordinary command and event handlers. An event matches handlers of its supertypes as well.
+Use `@AggregateEventHandler(order = ...)` to run multiple matching transitions in ascending order. The first transition of a stream must create the state.
+Ambiguous handlers with the same order fail discovery.
 
 ### Transactions and Concurrency
 
-Each command runs in one transaction. The applied events are published with the next aggregate versions, stored by the event store's inlet, and delivered to other sinks and
-processing groups like any other event. If the handler throws, nothing is appended.
+Each command runs in one transaction. After the handler returns, SMD assigns consecutive versions and stages its complete batch in the selected store before
+publishing the first event. A synchronous policy can immediately send a command against the resulting state. The database append is deferred until the end of
+the transaction. A handler failure discards the batch. Event bus and sink interceptors run on publication, after the aggregate events have been staged.
 
 A unique index on the aggregate type, ID, and version guards concurrent changes: when another transaction stored the same version first, the command fails with
 `ConcurrentAggregateChangeException` and rolls back. SMD does not retry; send the command again.
@@ -163,40 +162,54 @@ the outer transaction's uncommitted events.
 An aggregate's events have the aggregate as their [subject](#identify-event-subjects): its `@Aggregate` name as the type and its ID. Every medium, such as a
 [durable event dispatcher](durable-delivery.md), keeps them in order, with no `@SubjectId` needed. An aggregate event that declares a different `@SubjectId` fails publication.
 
-The store only stores the events its inlet receives. The Spring Boot starter registers the inlet with the default publisher. Without Spring, register it with
-`sinks(eventStore.inlet())`: `medium(eventStore)` only stores the events its processing groups handle, so an aggregate could not be loaded.
-
 ### Register Aggregates
 
-With Spring Boot and `smd.event-store.enabled=true`, the `@Aggregate` classes in the `@EnableSMD` packages are registered on the command bus. They are not beans.
-
-Without Spring, create `EventSourcedAggregates` and locate the aggregates by package:
+With one enabled event store, Spring Boot automatically uses it for all aggregates. With several stores, choose the owner of each stream explicitly.
 
 ```java
-var aggregates = new EventSourcedAggregates(eventStore, eventBus, new MetadataFactory(principalProvider, timeProvider));
-var aggregateCommandHandlers = new PackageBasedAggregateLocator(List.of("com.example.ticket"), aggregates, objectCreator);
+@Bean
+public AggregatesConfigurer aggregates(EventStore ticketStore, EventStore otherStore) {
+    return spec -> spec
+        .aggregate(Ticket.class).eventSourced(ticketStore)
+        .anyAggregate().eventSourced(otherStore);
+}
+```
+
+Spring combines configurers in bean order. A class selection always wins over the fallback. Duplicate selections, unknown classes, missing stores and uncovered
+aggregates fail startup. With custom configuration, include `anyAggregate()` or list every class. Keep the same store for a stream throughout its lifetime.
+
+The selected store loads and appends the aggregate's stream. The event publisher still delivers each event to listeners. Event store inlets skip the already
+staged aggregate publication, even when multiple inlets are registered. For ordinary events Spring registers the single or `@Primary` store. With multiple stores and no primary, register ordinary event sinks explicitly in an `EventBusSpecCustomizer`. Without Spring,
+use `.sinks(eventStore.inlet())` to retain ordinary events. Configure processing groups separately with `.source(eventStore.outlet())`.
+
+Without Spring, register the locator with the command bus.
+
+```java
+var aggregates = new Aggregates(AggregatesConfigurer.eventSourced(eventStore), eventBus, new MetadataFactory(principalProvider, timeProvider));
+var locator = new PackageBasedAggregateLocator(List.of("com.example.ticket"), aggregates, objectCreator);
 var commandBus = CommandBusSpec.withDefaults()
-    .commandHandlers(() -> commandHandlers.locate().and(aggregateCommandHandlers.locate()))
+    .commandHandlers(locator)
     .create();
 ```
 
-To change an aggregate outside a command handler, such as from a process manager, use its `AggregateRepository`. It follows the same rules and joins the current transaction:
+Direct repository operations join the current transaction and use the same context and transition rules. The `create` callback receives an `AggregateCreator`.
+The repository returns the resulting state record. Sending the creation command through the command bus returns its ID.
 
 ```java
-var tickets = aggregates.repository(Ticket.class);
-
-Ticket ticket = tickets.create(events -> new Ticket(new OpenTicketCommand("Cannot sign in"), events));
-UUID assigned = tickets.update(ticketId, (ticket, events) -> ticket.handle(new AssignTicketCommand(ticketId, "alice"), events));
+var tickets = aggregates.repository(Ticket.class, Ticket.State.class);
+var created = tickets.<TicketEvent>create(creator -> Ticket.handle(new OpenTicketCommand("Cannot sign in", "Reset mail missing"), creator));
+UUID ticketId = created.ticketId();
+UUID assigned = tickets.<UUID, TicketEvent>update(ticketId, context -> Ticket.handle(new AssignTicketCommand(ticketId, "alice"), context));
 ```
 
 ### Test Aggregates
 
-`AggregateTestFixture` from `smd-event-store-test` tests one aggregate in given-when-then style, without a database or Spring. `smd-spring-boot-starter-test` already exposes it;
+`AggregateTestFixture` from `smd-aggregate-test` tests one aggregate in given-when-then style, without a database or Spring. `smd-spring-boot-starter-test` already exposes it;
 otherwise add it:
 
 ```kotlin
 dependencies {
-    testImplementation("app.dodb:smd-event-store-test:0.0.14")
+    testImplementation("app.dodb:smd-aggregate-test:0.0.15-SNAPSHOT")
 }
 ```
 
@@ -207,15 +220,16 @@ class TicketTest {
 
     @Test
     void assignTicketCommand_openTicket_appendsAssignedEvent() {
-        fixture.given(new TicketOpenedEvent(ticketId, "Cannot sign in"))
+        fixture.given(new TicketOpenedEvent(ticketId, "Cannot sign in", "Reset mail missing"))
             .when(new AssignTicketCommand(ticketId, "alice"))
             .expectEvents(new TicketAssignedEvent(ticketId, "alice"))
-            .expectResult(ticketId);
+            .expectResult(ticketId)
+            .expectState(new Ticket.State(ticketId, ASSIGNED));
     }
 
     @Test
     void resolveTicketCommand_openTicket_rejectsTransition() {
-        fixture.given(new TicketOpenedEvent(ticketId, "Cannot sign in"))
+        fixture.given(new TicketOpenedEvent(ticketId, "Cannot sign in", "Reset mail missing"))
             .when(new ResolveTicketCommand(ticketId, "Reset mail resent"))
             .expectException(InvalidTicketTransitionException.class);
     }
@@ -223,26 +237,36 @@ class TicketTest {
     @Test
     void openTicketCommand_noPriorActivity_appliesOpenedEvent() {
         fixture.givenNoPriorActivity()
-            .when(new OpenTicketCommand("Cannot sign in"))
+            .when(new OpenTicketCommand("Cannot sign in", "Reset mail missing"))
             .expectEventsSatisfying(events -> events.singleElement(type(TicketOpenedEvent.class))
                 .returns("Cannot sign in", TicketOpenedEvent::title));
     }
 }
 ```
 
-The fixture runs the aggregate's real command handlers against an in-memory event store.
+The fixture runs the real command handlers and state transitions in memory. Start with a record, a history or no prior activity.
+Only events applied by the tested command count towards `expectEvents`.
+
+```java
+fixture.givenState(new Ticket.State(ticketId, OPEN))
+    .given(new TicketAssignedEvent(ticketId, "alice"))
+    .when(new ResolveTicketCommand(ticketId, "Fixed"))
+    .expectState(new Ticket.State(ticketId, RESOLVED));
+```
 
 | Step                              | Meaning                                                            |
 |-----------------------------------|--------------------------------------------------------------------|
 | `givenNoPriorActivity()`          | The aggregate does not exist yet                                   |
-| `given(events...)`                | Past events of the aggregate, which must assign its `@AggregateId` |
+| `givenState(state)`               | Seed the state once before any other activity                       |
+| `given(events...)`                | Apply past events in order, starting at the current state          |
 | `givenCommands(commands...)`      | Commands handled before the tested one                             |
 | `when(command)`                   | Handles the tested command                                         |
 | `expectEvents(events...)`         | The command applied exactly these events, in order                 |
 | `expectNoEvents()`                | The command applied no events                                      |
 | `expectResult(result)`            | The command returned this result                                   |
 | `expectException(type)`           | The command failed with this type; an overload takes assertions    |
-| `expectState(assertions)`         | AssertJ assertions on the aggregate after the command              |
+| `expectState(state)`              | Compare the resulting state record by value                        |
+| `expectStateSatisfying(type, assertions)` | AssertJ assertions on the typed state record               |
 | `expect...Satisfying(assertions)` | AssertJ assertions on the events or result, such as a generated ID |
 
 Expectations on events, the result, or the state fail when the command failed. Configure collaborators, time, principal, or a serializer with the builder:
@@ -512,13 +536,13 @@ Without Spring Boot, add the module directly:
 
 ```kotlin
 dependencies {
-    implementation("app.dodb:smd-event-store:0.0.14")
+    implementation("app.dodb:smd-event-store:0.0.15-SNAPSHOT")
     implementation("tools.jackson.core:jackson-databind:3.0.4")
     runtimeOnly("org.postgresql:postgresql:42.7.10")
 }
 ```
 
-`EventStore` lives in `app.dodb.smd.eventstore`, aggregates in its `aggregate` subpackage, and the PostgreSQL implementations in `storage.postgres`. Serializers come
+`EventStore` lives in `app.dodb.smd.eventstore`, aggregates in `app.dodb.smd.aggregate`, and the PostgreSQL implementations in `storage.postgres`. Serializers come
 from `smd-serialization` (`app.dodb.smd.serialization`), which `smd-event-store` exposes. Supply a `ConnectionProvider` and a `TransactionProvider`, then construct the store:
 
 ```java

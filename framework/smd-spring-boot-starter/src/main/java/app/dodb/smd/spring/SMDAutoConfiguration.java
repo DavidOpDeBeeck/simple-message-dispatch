@@ -1,5 +1,8 @@
 package app.dodb.smd.spring;
 
+import app.dodb.smd.aggregate.Aggregates;
+import app.dodb.smd.aggregate.AggregatesConfigurer;
+import app.dodb.smd.aggregate.PackageBasedAggregateLocator;
 import app.dodb.smd.api.command.CommandGateway;
 import app.dodb.smd.api.command.CommandHandlerLocator;
 import app.dodb.smd.api.command.PackageBasedCommandHandlerLocator;
@@ -18,6 +21,7 @@ import app.dodb.smd.api.event.delivery.EventRoute;
 import app.dodb.smd.api.event.delivery.EventSinkInterceptor;
 import app.dodb.smd.api.framework.ObjectCreator;
 import app.dodb.smd.api.framework.TransactionProvider;
+import app.dodb.smd.api.metadata.MetadataFactory;
 import app.dodb.smd.api.metadata.principal.PrincipalProvider;
 import app.dodb.smd.api.metadata.principal.SimplePrincipalProvider;
 import app.dodb.smd.api.metadata.time.SystemTimeProvider;
@@ -74,6 +78,17 @@ public class SMDAutoConfiguration {
     public CommandHandlerLocator commandHandlerLocator(List<SMDProperties> properties, ObjectCreator objectCreator) {
         List<String> packages = combinePackages(properties);
         return new PackageBasedCommandHandlerLocator(packages, objectCreator);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public Aggregates aggregates(List<AggregatesConfigurer> configurers, EventPublisher publisher, PrincipalProvider principal, TimeProvider time) {
+        return new Aggregates(AggregatesConfigurer.multi(configurers), publisher, new MetadataFactory(principal, time));
+    }
+
+    @Bean
+    public CommandHandlerLocator aggregateCommandHandlerLocator(List<SMDProperties> properties, Aggregates aggregates, ObjectCreator objectCreator) {
+        return new PackageBasedAggregateLocator(combinePackages(properties), aggregates, objectCreator);
     }
 
     @Bean

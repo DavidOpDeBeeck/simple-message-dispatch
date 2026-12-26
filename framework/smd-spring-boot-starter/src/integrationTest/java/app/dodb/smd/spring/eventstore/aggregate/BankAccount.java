@@ -1,48 +1,46 @@
 package app.dodb.smd.spring.eventstore.aggregate;
 
+import app.dodb.smd.aggregate.Aggregate;
+import app.dodb.smd.aggregate.AggregateCommandHandler;
+import app.dodb.smd.aggregate.AggregateContext;
+import app.dodb.smd.aggregate.AggregateCreator;
+import app.dodb.smd.aggregate.AggregateEventHandler;
+import app.dodb.smd.aggregate.AggregateId;
+import app.dodb.smd.aggregate.AggregateState;
 import app.dodb.smd.api.event.Event;
-import app.dodb.smd.eventstore.aggregate.Aggregate;
-import app.dodb.smd.eventstore.aggregate.AggregateCommandHandler;
-import app.dodb.smd.eventstore.aggregate.AggregateEvents;
-import app.dodb.smd.eventstore.aggregate.AggregateId;
-import app.dodb.smd.eventstore.aggregate.EventSourcingHandler;
 
 import java.util.UUID;
 
 @Aggregate("bank-account")
 public class BankAccount {
 
-    @AggregateId
-    private UUID accountId;
-    private long balance;
-
-    private BankAccount() {
+    @AggregateCommandHandler
+    public static void handle(OpenBankAccountCommand command, AggregateCreator<State, Event> creator) {
+        creator.create(new BankAccountOpenedEvent(command.accountId()));
     }
 
     @AggregateCommandHandler
-    public BankAccount(OpenBankAccountCommand command, AggregateEvents<Event> events) {
-        events.apply(new BankAccountOpenedEvent(command.accountId()));
-    }
-
-    @AggregateCommandHandler
-    public long handle(DepositMoneyCommand command, DepositLimit limit, AggregateEvents<Event> events) {
+    public static long handle(DepositMoneyCommand command, DepositLimit limit, AggregateContext<State, Event> account) {
         if (command.amount() <= 0) {
             throw new IllegalArgumentException("Deposit must be positive: " + command.amount());
         }
         if (command.amount() > limit.maximum()) {
             throw new IllegalArgumentException("Deposit exceeds limit of %d: %d".formatted(limit.maximum(), command.amount()));
         }
-        events.apply(new MoneyDepositedEvent(accountId, command.amount()));
-        return balance;
+        return account.apply(new MoneyDepositedEvent(account.state().accountId(), command.amount())).balance();
     }
 
-    @EventSourcingHandler
-    void on(BankAccountOpenedEvent event) {
-        accountId = event.accountId();
-    }
+    @AggregateState
+    record State(@AggregateId UUID accountId, long balance) {
 
-    @EventSourcingHandler
-    void on(MoneyDepositedEvent event) {
-        balance += event.amount();
+        @AggregateEventHandler
+        static State on(BankAccountOpenedEvent event) {
+            return new State(event.accountId(), 0);
+        }
+
+        @AggregateEventHandler
+        State on(MoneyDepositedEvent event) {
+            return new State(accountId, balance + event.amount());
+        }
     }
 }

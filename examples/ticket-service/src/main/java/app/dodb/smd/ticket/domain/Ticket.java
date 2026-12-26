@@ -1,10 +1,12 @@
 package app.dodb.smd.ticket.domain;
 
-import app.dodb.smd.eventstore.aggregate.Aggregate;
-import app.dodb.smd.eventstore.aggregate.AggregateCommandHandler;
-import app.dodb.smd.eventstore.aggregate.AggregateEvents;
-import app.dodb.smd.eventstore.aggregate.AggregateId;
-import app.dodb.smd.eventstore.aggregate.EventSourcingHandler;
+import app.dodb.smd.aggregate.Aggregate;
+import app.dodb.smd.aggregate.AggregateCommandHandler;
+import app.dodb.smd.aggregate.AggregateContext;
+import app.dodb.smd.aggregate.AggregateCreator;
+import app.dodb.smd.aggregate.AggregateEventHandler;
+import app.dodb.smd.aggregate.AggregateId;
+import app.dodb.smd.aggregate.AggregateState;
 import app.dodb.smd.ticket.drivingport.command.AssignTicketCommand;
 import app.dodb.smd.ticket.drivingport.command.OpenTicketCommand;
 import app.dodb.smd.ticket.drivingport.command.ResolveTicketCommand;
@@ -19,55 +21,57 @@ import java.util.UUID;
 import static app.dodb.smd.ticket.drivingport.transferobject.TicketStatus.ASSIGNED;
 import static app.dodb.smd.ticket.drivingport.transferobject.TicketStatus.OPEN;
 import static app.dodb.smd.ticket.drivingport.transferobject.TicketStatus.RESOLVED;
+import static java.util.Objects.requireNonNull;
 
 @Aggregate("ticket")
 public class Ticket {
 
-    @AggregateId
-    private UUID ticketId;
-    private TicketStatus status;
-
-    private Ticket() {
+    @AggregateCommandHandler
+    public static void handle(OpenTicketCommand command, AggregateCreator<State, TicketEvent> creator) {
+        creator.create(new TicketOpenedEvent(UUID.randomUUID(), command.title(), command.description()));
     }
 
     @AggregateCommandHandler
-    public Ticket(OpenTicketCommand command, AggregateEvents<TicketEvent> events) {
-        events.apply(new TicketOpenedEvent(UUID.randomUUID(), command.title(), command.description()));
+    public static UUID handle(AssignTicketCommand command, AggregateContext<State, TicketEvent> ticket) {
+        var state = ticket.state();
+        state.requireStatus(OPEN, "assign");
+        return ticket.apply(new TicketAssignedEvent(state.ticketId(), command.assignee())).ticketId();
     }
 
     @AggregateCommandHandler
-    public UUID handle(AssignTicketCommand command, AggregateEvents<TicketEvent> events) {
-        requireStatus(OPEN, "assign");
-        events.apply(new TicketAssignedEvent(ticketId, command.assignee()));
-        return ticketId;
+    public static UUID handle(ResolveTicketCommand command, AggregateContext<State, TicketEvent> ticket) {
+        var state = ticket.state();
+        state.requireStatus(ASSIGNED, "resolve");
+        return ticket.apply(new TicketResolvedEvent(state.ticketId(), command.resolution())).ticketId();
     }
 
-    @AggregateCommandHandler
-    public UUID handle(ResolveTicketCommand command, AggregateEvents<TicketEvent> events) {
-        requireStatus(ASSIGNED, "resolve");
-        events.apply(new TicketResolvedEvent(ticketId, command.resolution()));
-        return ticketId;
-    }
+    @AggregateState
+    public record State(@AggregateId UUID ticketId, TicketStatus status) {
 
-    @EventSourcingHandler
-    void on(TicketOpenedEvent event) {
-        ticketId = event.ticketId();
-        status = OPEN;
-    }
+        public State {
+            requireNonNull(ticketId);
+            requireNonNull(status);
+        }
 
-    @EventSourcingHandler
-    void on(TicketAssignedEvent event) {
-        status = ASSIGNED;
-    }
+        @AggregateEventHandler
+        static State on(TicketOpenedEvent event) {
+            return new State(event.ticketId(), OPEN);
+        }
 
-    @EventSourcingHandler
-    void on(TicketResolvedEvent event) {
-        status = RESOLVED;
-    }
+        @AggregateEventHandler
+        State on(TicketAssignedEvent event) {
+            return new State(ticketId, ASSIGNED);
+        }
 
-    private void requireStatus(TicketStatus expected, String operation) {
-        if (status != expected) {
-            throw new InvalidTicketTransitionException(ticketId, status, operation, expected);
+        @AggregateEventHandler
+        State on(TicketResolvedEvent event) {
+            return new State(ticketId, RESOLVED);
+        }
+
+        private void requireStatus(TicketStatus expected, String operation) {
+            if (status != expected) {
+                throw new InvalidTicketTransitionException(ticketId, status, operation, expected);
+            }
         }
     }
 }
