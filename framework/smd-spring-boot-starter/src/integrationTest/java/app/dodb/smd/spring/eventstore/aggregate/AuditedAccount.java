@@ -2,6 +2,7 @@ package app.dodb.smd.spring.eventstore.aggregate;
 
 import app.dodb.smd.aggregate.Aggregate;
 import app.dodb.smd.aggregate.AggregateCommandHandler;
+import app.dodb.smd.aggregate.AggregateContext;
 import app.dodb.smd.aggregate.AggregateCreator;
 import app.dodb.smd.aggregate.AggregateEventHandler;
 import app.dodb.smd.aggregate.AggregateId;
@@ -14,9 +15,9 @@ import java.util.UUID;
 public class AuditedAccount {
 
     @AggregateCommandHandler
-    public static void handle(OpenAuditedAccountCommand command, AuditLog auditLog, AggregateCreator<State, Event> creator) {
+    public static AggregateContext<State, Event> handle(OpenAuditedAccountCommand command, AuditLog auditLog, AggregateCreator<State, AuditedAccountOpenedEvent, Event> creator) {
         auditLog.record("opened " + command.accountId());
-        creator.create(new AuditedAccountOpenedEvent(command.accountId()));
+        return creator.create(new AuditedAccountOpenedEvent(command.accountId()));
     }
 
     @AggregateState

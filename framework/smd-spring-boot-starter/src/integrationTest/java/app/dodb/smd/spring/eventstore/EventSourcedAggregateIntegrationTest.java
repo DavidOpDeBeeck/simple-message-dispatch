@@ -1,6 +1,7 @@
 package app.dodb.smd.spring.eventstore;
 
 import app.dodb.smd.aggregate.AggregateNotFoundException;
+import app.dodb.smd.aggregate.Aggregates;
 import app.dodb.smd.aggregate.AggregatesConfigurer;
 import app.dodb.smd.aggregate.ConcurrentAggregateChangeException;
 import app.dodb.smd.api.command.CommandGateway;
@@ -64,9 +65,12 @@ class EventSourcedAggregateIntegrationTest {
             commandGateway.send(new DepositMoneyCommand(ACCOUNT_ID, 40));
 
             // When
-            long balance = commandGateway.send(new DepositMoneyCommand(ACCOUNT_ID, 2));
+            var accountId = commandGateway.send(new DepositMoneyCommand(ACCOUNT_ID, 2));
 
             // Then
+            assertThat(accountId).isEqualTo(ACCOUNT_ID);
+            long balance = fixture.bean(Aggregates.class).repository(BankAccount.class, BankAccount.State.class)
+                .update(ACCOUNT_ID, account -> account.state().balance());
             assertThat(balance).isEqualTo(42L);
             assertThat(fixture.storedEvents())
                 .extracting(StoredEvent::subject, StoredEvent::subjectVersion, stored -> fixture.deserialize(stored).payload())
@@ -130,13 +134,13 @@ class EventSourcedAggregateIntegrationTest {
             var bothLoaded = new CountDownLatch(2);
 
             // When
-            List<Future<Long>> deposits;
+            List<Future<UUID>> deposits;
             try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
                 deposits = Stream.of(10L, 20L)
                     .map(amount -> executor.submit(() -> transactions.doInTransaction(() -> {
-                        var balance = commandGateway.send(new DepositMoneyCommand(ACCOUNT_ID, amount));
+                        var accountId = commandGateway.send(new DepositMoneyCommand(ACCOUNT_ID, amount));
                         awaitBothLoaded(bothLoaded);
-                        return balance;
+                        return accountId;
                     })))
                     .toList();
             }
@@ -192,12 +196,15 @@ class EventSourcedAggregateIntegrationTest {
             commandGateway.send(new OpenBankAccountCommand(ACCOUNT_ID));
 
             // When
-            long balance = transactions.doInTransaction(() -> {
+            var accountId = transactions.doInTransaction(() -> {
                 commandGateway.send(new DepositMoneyCommand(ACCOUNT_ID, 40));
                 return commandGateway.send(new DepositMoneyCommand(ACCOUNT_ID, 2));
             });
 
             // Then
+            assertThat(accountId).isEqualTo(ACCOUNT_ID);
+            long balance = fixture.bean(Aggregates.class).repository(BankAccount.class, BankAccount.State.class)
+                .update(ACCOUNT_ID, account -> account.state().balance());
             assertThat(balance).isEqualTo(42L);
             assertThat(fixture.storedEvents())
                 .extracting(StoredEvent::subjectVersion, stored -> fixture.deserialize(stored).payload())
@@ -296,9 +303,12 @@ class EventSourcedAggregateIntegrationTest {
             var gateway = fixture.bean(CommandGateway.class);
             gateway.send(new OpenBankAccountCommand(ACCOUNT_ID));
 
-            long balance = gateway.send(new DepositMoneyCommand(ACCOUNT_ID, 20));
+            var accountId = gateway.send(new DepositMoneyCommand(ACCOUNT_ID, 20));
             fixture.bean(EventPublisher.class).publish(new BankAccountOpenedEvent(ACCOUNT_ID));
 
+            assertThat(accountId).isEqualTo(ACCOUNT_ID);
+            long balance = fixture.bean(Aggregates.class).repository(BankAccount.class, BankAccount.State.class)
+                .update(ACCOUNT_ID, account -> account.state().balance());
             assertThat(balance).isEqualTo(20);
             var accountStore = fixture.beansOfType(EventStore.class).get("accountStore");
             assertThat(accountStore.loadSubjectStream(new Subject(BANK_ACCOUNT, ACCOUNT_ID.toString()))).hasSize(2);

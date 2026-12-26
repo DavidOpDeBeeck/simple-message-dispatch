@@ -37,14 +37,21 @@ public record GetTicketQuery(UUID ticketId) implements Query<Optional<TicketDTO>
 ```
 
 ```java
-public sealed interface TicketEvent extends Event permits TicketOpenedEvent, TicketAssignedEvent, TicketResolvedEvent {
+public sealed interface TicketEvent extends Event
+    permits TicketEvent.Creation, TicketEvent.Change {
 
     UUID ticketId();
+
+    sealed interface Creation extends TicketEvent permits TicketOpenedEvent {
+    }
+
+    sealed interface Change extends TicketEvent permits TicketAssignedEvent, TicketResolvedEvent {
+    }
 }
 ```
 
 ```java
-public record TicketOpenedEvent(@SubjectId("ticket") UUID ticketId, String title, String description) implements TicketEvent {
+public record TicketOpenedEvent(@SubjectId("ticket") UUID ticketId, String title, String description) implements TicketEvent.Creation {
 
     public TicketOpenedEvent {
         requireNonNull(ticketId);
@@ -67,28 +74,29 @@ public record TicketOpenedEvent(@SubjectId("ticket") UUID ticketId, String title
 
 An `@Aggregate` groups public static command handlers. SMD never constructs the aggregate. Its nested `@AggregateState` record holds the current state.
 The record's event handlers return the next state both during command handling and replay. Import the aggregate API from `app.dodb.smd.aggregate`.
+Use `TicketEvent.Creation` for opening and `TicketEvent.Change` for assignment and resolution. Import these nested types in the aggregate.
 
 ```java
 @Aggregate("ticket")
 public class Ticket {
 
     @AggregateCommandHandler
-    public static void handle(OpenTicketCommand command, AggregateCreator<State, TicketEvent> creator) {
-        creator.create(new TicketOpenedEvent(UUID.randomUUID(), command.title(), command.description()));
+    public static AggregateContext<State, Change> handle(OpenTicketCommand command, AggregateCreator<State, Creation, Change> creator) {
+        return creator.create(new TicketOpenedEvent(UUID.randomUUID(), command.title(), command.description()));
     }
 
     @AggregateCommandHandler
-    public static UUID handle(AssignTicketCommand command, AggregateContext<State, TicketEvent> ticket) {
+    public static AggregateContext<State, Change> handle(AssignTicketCommand command, AggregateContext<State, Change> ticket) {
         var state = ticket.state();
         state.requireStatus(OPEN, "assign");
-        return ticket.apply(new TicketAssignedEvent(state.ticketId(), command.assignee())).ticketId();
+        return ticket.apply(new TicketAssignedEvent(state.ticketId(), command.assignee()));
     }
 
     @AggregateCommandHandler
-    public static UUID handle(ResolveTicketCommand command, AggregateContext<State, TicketEvent> ticket) {
+    public static AggregateContext<State, Change> handle(ResolveTicketCommand command, AggregateContext<State, Change> ticket) {
         var state = ticket.state();
         state.requireStatus(ASSIGNED, "resolve");
-        return ticket.apply(new TicketResolvedEvent(state.ticketId(), command.resolution())).ticketId();
+        return ticket.apply(new TicketResolvedEvent(state.ticketId(), command.resolution()));
     }
 
     @AggregateState
@@ -124,17 +132,17 @@ public class Ticket {
 ```
 
 - Keep the `@Aggregate` name stable. It identifies the stream together with the value of the single `@AggregateId` record component.
-- Each `@AggregateCommandHandler` takes exactly one of `AggregateCreator` or `AggregateContext`. SMD checks this pairing with the command during discovery.
-- For creation, use a `void` handler with `AggregateCreator<State, TicketEvent>`. The command implements `Command<UUID>` for a UUID ID and omits `@TargetAggregateId`.
-  Call `creator.create(event)` exactly once. It applies the first event and returns an `AggregateContext` for any further decisions and events.
-  The command bus returns the resulting state's `@AggregateId`.
-- For updates, take `AggregateContext<State, TicketEvent>`. The command must declare one `@TargetAggregateId` with the same type as the ID.
-  SMD loads the state before invoking the handler. An unknown ID fails with `AggregateNotFoundException`.
-- Both objects belong to one command on the handler thread. Each `apply(event)` immediately returns the new state. Call `state()` on the context to read the latest state.
-  An earlier record still represents the earlier state. Keep its components immutable, including nested collections.
-- Create state with a static `@AggregateEventHandler`. All later transitions use instance methods and must preserve the ID. Every event needs a handler.
-  Return `this` for an event that leaves state unchanged. SMD checks concrete members of sealed event families declared on either parameter during discovery.
-  Other events are checked when applied. Keep transitions deterministic and free of side effects because replay invokes them again.
+- All aggregate commands implement `Command<ID>`, where `ID` is the aggregate ID type. The bus returns the resulting state's `@AggregateId`, including for updates that apply no events.
+- Every handler returns its own live `AggregateContext<State, Change>`. SMD checks the signature during discovery and the returned object's identity before saving.
+- Creation takes `AggregateCreator<State, Creation, Change>` and the command omits `@TargetAggregateId`. Call `creator.create(event)` once.
+  You can return that context immediately or chain changes, for example `return creator.create(opened).apply(assigned);`.
+- Updates take `AggregateContext<State, Change>`. The command declares one `@TargetAggregateId` of the same type as the ID. An unknown ID fails with `AggregateNotFoundException`.
+  Return the supplied context unchanged for a no-op.
+- Both objects belong to one command on the handler thread. `apply(first, second)` applies events in order and returns the same context as `apply(first).apply(second)`.
+  Use `state()` after each decision to read the latest record. Earlier records keep their previous values. Keep nested collections immutable.
+- Use concrete event classes or sealed event families for compile-time separation. SMD checks the matching transitions for each known concrete type during discovery.
+  Creation starts with a static `@AggregateEventHandler`. All later transitions are instance methods that preserve the ID. Open event hierarchies are also checked when applied.
+  Every event needs a handler. Return `this` for unchanged state. Keep transitions deterministic and free of side effects because replay invokes them again.
 - Use `@AggregateCommandHandler` for decisions. A handler can take metadata and collaborators as additional parameters. A collaborator can supply facts for a decision.
   Capture those facts in the events so replay does not query collaborators.
 - A thrown command exception appends nothing. A synchronous follow-up command sees the whole batch of pending events in the same transaction.

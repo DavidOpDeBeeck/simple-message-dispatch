@@ -3,9 +3,10 @@
 ## Unreleased
 
 - Breaking change for aggregates. Move imports to `app.dodb.smd.aggregate` and make every `@AggregateCommandHandler` a public static method.
-  Move state into a nested `@AggregateState` record and put `@AggregateId` on its ID. Replace creation constructors with `void` handlers taking `AggregateCreator<State, E>`.
-  Call `creator.create(event)` once to obtain a live context. The command bus returns the ID from the resulting state.
-  Update handlers take `AggregateContext<State, E>`. Only update commands declare `@TargetAggregateId`.
+  Move state into a nested `@AggregateState` record and put `@AggregateId` on its ID.
+  Creation takes `AggregateCreator<State, Creation, Change>`. Updates take `AggregateContext<State, Change>` and only update commands declare `@TargetAggregateId`.
+  Both handlers return their own `AggregateContext<State, Change>`. Call `creator.create(event)` once for creation. Chain `apply` calls or pass several changes in order.
+  Read the latest state with `state()`. All aggregate commands now return the aggregate ID through the command bus.
   Replace `@EventSourcingHandler` with state-returning `@AggregateEventHandler` methods. A static event handler creates the initial state. Include a transition for every historical event, returning
   `this` for unchanged state. Existing stream names, IDs, event payloads and database schemas can stay unchanged.
 - Choose event stores with `AggregatesConfigurer`. The selected store stages the entire command batch before synchronous listeners run. Use `Aggregates` for direct repository access.

@@ -8,8 +8,8 @@ import java.util.UUID;
 public class FormattedTestTicket {
 
     @AggregateCommandHandler
-    public static void handle(OpenTestTicketCommand command, TitleFormatter formatter, AggregateCreator<State, Event> creator) {
-        creator.create(new TestTicketOpenedEvent(command.ticketId(), formatter.format(command.title())));
+    public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, TitleFormatter formatter, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+        return creator.create(new TestTicketOpenedEvent(command.ticketId(), formatter.format(command.title())));
     }
 
     @AggregateState

@@ -114,14 +114,26 @@ record AggregateModel<S extends Record>(Class<?> aggregateClass, String aggregat
         }
     }
 
-    void validateEventType(Class<?> eventType) {
-        if (!Modifier.isAbstract(eventType.getModifiers())
-            && aggregateEventHandlers.stream().noneMatch(handler -> handler.eventType().isAssignableFrom(eventType))) {
-            throw missingTransition(eventType);
+    void validateEventType(Type declared, boolean creation) {
+        if (!(declared instanceof Class<?> eventType)) {
+            throw new IllegalArgumentException("Expected an event class or interface on %s, found %s"
+                .formatted(logClass(aggregateClass), declared.getTypeName()));
+        }
+        if (!Modifier.isAbstract(eventType.getModifiers())) {
+            var matched = false;
+            for (var handler : aggregateEventHandlers) {
+                if (handler.eventType().isAssignableFrom(eventType)) {
+                    handler.validateTransition(eventType, creation && !matched);
+                    matched = true;
+                }
+            }
+            if (!matched) {
+                throw missingTransition(eventType);
+            }
         }
         if (eventType.isSealed()) {
             for (var subtype : eventType.getPermittedSubclasses()) {
-                validateEventType(subtype);
+                validateEventType(subtype, creation);
             }
         }
     }
@@ -147,10 +159,7 @@ record AggregateModel<S extends Record>(Class<?> aggregateClass, String aggregat
                 continue;
             }
             matched = true;
-            if (Modifier.isStatic(handler.method().getModifiers()) != (state == null)) {
-                throw new IllegalArgumentException("Expected %s @AggregateEventHandler for %s, found %s"
-                    .formatted(state == null ? "a static creation" : "an instance update", logClass(eventType), logMethod(handler.method())));
-            }
+            handler.validateTransition(eventType, state == null);
             var next = stateType.cast(handler.apply(state, event));
             if (next == null) {
                 throw new IllegalStateException("Expected a non-null state from " + logMethod(handler.method()));
@@ -225,6 +234,13 @@ record AggregateModel<S extends Record>(Class<?> aggregateClass, String aggregat
             requireNonNull(method);
             requireNonNull(eventType);
             requireNonNull(argumentBinder);
+        }
+
+        void validateTransition(Class<?> type, boolean creation) {
+            if (Modifier.isStatic(method.getModifiers()) != creation) {
+                throw new IllegalArgumentException("Expected %s @AggregateEventHandler for %s, found %s"
+                    .formatted(creation ? "a static creation" : "an instance update", logClass(type), logMethod(method)));
+            }
         }
 
         @SuppressWarnings("unchecked")

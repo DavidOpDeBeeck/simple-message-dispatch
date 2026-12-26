@@ -19,14 +19,14 @@ import java.util.UUID;
 public class LocatedTicket {
 
     @AggregateCommandHandler
-    public static void handle(OpenTestTicketCommand command, AggregateCreator<State, Event> creator) {
-        creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
+    public static AggregateContext<State, Event> handle(OpenTestTicketCommand command, AggregateCreator<State, TestTicketOpenedEvent, Event> creator) {
+        return creator.create(new TestTicketOpenedEvent(command.ticketId(), command.title()));
     }
 
     @AggregateCommandHandler
-    public static String handle(AssignTestTicketCommand command, AggregateContext<State, Event> context) {
+    public static AggregateContext<State, Event> handle(AssignTestTicketCommand command, AggregateContext<State, Event> context) {
         context.apply(new TestTicketAssignedEvent(command.ticketId(), command.assignee()));
-        return command.assignee();
+        return context;
     }
 
     @AggregateState
