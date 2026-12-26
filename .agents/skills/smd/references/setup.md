@@ -42,7 +42,7 @@ Use the schema of the tag that matches the SMD version, for example `blob/0.0.15
 ```yaml
 smd:
   event-store:
-    enabled: true        # Required for @Aggregate and for groups on eventStore.outlet()
+    enabled: true        # For event sourcing and groups on eventStore.outlet()
   durable-delivery:
     enabled: true        # Required for durableDelivery.dispatcher(...)
 ```

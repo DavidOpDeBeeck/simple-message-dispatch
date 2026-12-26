@@ -11,7 +11,7 @@ integration.
 |--------------------------------|-------------------------------------------------------------|-------------------------------------------------------------------|
 | `smd-api`                      | Core command, query, event, metadata, and bus APIs          | [Core API](docs/core-api.md)                                      |
 | `smd-serialization`            | Event serializers, type resolvers, and the Jackson module   | [Event Sourcing](docs/event-store.md#use-stable-event-type-names) |
-| `smd-aggregate`                | Aggregate command handlers, state records and transitions  | [Aggregates](docs/event-store.md#event-sourced-aggregates)       |
+| `smd-aggregate`                | Aggregate command handlers and state transitions           | [Event sourcing](docs/event-store.md#event-sourced-aggregates) or [state storage](docs/state-stored-aggregates.md)       |
 | `smd-event-store`              | PostgreSQL 15+ event storage and delivery                  | [Event Sourcing](docs/event-store.md)                             |
 | `smd-aggregate-test`         | Given-when-then aggregate test fixture                      | [Event Sourcing](docs/event-store.md#test-aggregates)             |
 | `smd-test`                     | Test helpers and gateway/publisher stubs                    | [Testing Guide](docs/testing.md)                                  |

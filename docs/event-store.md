@@ -164,6 +164,8 @@ An aggregate's events have the aggregate as their [subject](#identify-event-subj
 
 ### Register Aggregates
 
+To persist only the latest record for some or all aggregates, see [state-stored aggregates](state-stored-aggregates.md).
+
 With one enabled event store, Spring Boot automatically uses it for all aggregates. With several stores, choose the owner of each stream explicitly.
 
 ```java

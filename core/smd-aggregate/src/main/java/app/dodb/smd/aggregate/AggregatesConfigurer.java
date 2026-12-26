@@ -13,4 +13,8 @@ public interface AggregatesConfigurer {
     static AggregatesConfigurer eventSourced(AggregateEventStore store) {
         return spec -> spec.anyAggregate().eventSourced(store);
     }
+
+    static AggregatesConfigurer stateStored(AggregateStateStore store) {
+        return spec -> spec.anyAggregate().stateStored(store);
+    }
 }

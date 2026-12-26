@@ -1,6 +1,6 @@
 ---
 name: smd
-description: Builds Spring Boot applications on Simple Message Dispatch (SMD, app.dodb:smd-spring-boot-starter) - commands, queries, events, handlers, processing groups, event-sourced aggregates, event delivery, metadata and principals, stored event names and upcasters, SMD tests and SMD errors. Use before adding or changing any of these, before choosing how a processing group delivers its events, and to interpret an SMD error.
+description: Builds Spring Boot applications on Simple Message Dispatch (SMD, app.dodb:smd-spring-boot-starter) - commands, queries, events, handlers, processing groups, event-sourced and state-stored aggregates, event delivery, metadata and principals, stored event names and upcasters, SMD tests and SMD errors. Use before adding or changing any of these, before choosing how a processing group delivers its events, and to interpret an SMD error.
 ---
 
 # SMD

@@ -40,7 +40,7 @@ public class AggregatesSpec {
             }
         }
         if (fallback != null && !fallback.configured()) {
-            throw new IllegalArgumentException("Incomplete anyAggregate() configuration. Select eventSourced(store).");
+            throw new IllegalArgumentException("Incomplete anyAggregate() configuration. Select eventSourced(store) or stateStored(store).");
         }
         located.forEach(this::selection);
     }
@@ -49,7 +49,7 @@ public class AggregatesSpec {
         var selection = selections.getOrDefault(aggregateClass, fallback);
         if (selection == null || !selection.configured()) {
             throw new IllegalArgumentException("No persistence configured for " + logClass(aggregateClass)
-                + ". Select eventSourced(store) on aggregate(...) or anyAggregate().");
+                + ". Select eventSourced(store) or stateStored(store) on aggregate(...) or anyAggregate().");
         }
         return selection;
     }
@@ -58,6 +58,7 @@ public class AggregatesSpec {
 
         private final String name;
         private AggregateEventStore eventStore;
+        private AggregateStateStore stateStore;
 
         private AggregateSpec(String name) {
             this.name = requireNonNull(name);
@@ -69,8 +70,14 @@ public class AggregatesSpec {
             return AggregatesSpec.this;
         }
 
+        public AggregatesSpec stateStored(AggregateStateStore store) {
+            requireUnconfigured();
+            stateStore = requireNonNull(store);
+            return AggregatesSpec.this;
+        }
+
         private boolean configured() {
-            return eventStore != null;
+            return eventStore != null || stateStore != null;
         }
 
         private void requireUnconfigured() {
@@ -83,7 +90,7 @@ public class AggregatesSpec {
             if (eventStore != null) {
                 return new EventSourcedPersistence<>(model, eventStore, publisher);
             }
-            throw new IllegalArgumentException("No persistence configured for " + name);
+            return new StateStoredPersistence<>(model.stateType(), stateStore, publisher);
         }
     }
 }

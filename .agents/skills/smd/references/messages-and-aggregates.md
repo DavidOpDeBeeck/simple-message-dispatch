@@ -143,3 +143,15 @@ public class Ticket {
 - The Spring Boot starter uses the single enabled event store by default. To choose stores, provide an `AggregatesConfigurer` bean.
   Use `spec.aggregate(Ticket.class).eventSourced(ticketStore).anyAggregate().eventSourced(otherStore)`. Each discovered aggregate needs a selection or fallback.
 - Prefer sending a command. For direct operations use `aggregates.repository(Ticket.class, Ticket.State.class)` on the `Aggregates` bean.
+
+### State storage
+
+Keep the same handlers and fixture. For PostgreSQL, apply `db/smd/aggregate-state-schema.sql` from `smd-aggregate` and configure Jackson 3 for the state record.
+Use `new PostgresAggregateStateStore(new SpringConnectionProvider(dataSource), transactions, mapper)` from `app.dodb.smd.aggregate.postgres`.
+Register `AggregatesConfigurer.stateStored(states)` for all aggregates, or mix stores with
+`spec.aggregate(Ticket.class).stateStored(states).anyAggregate().eventSourced(events)`.
+The latest record is authoritative. Migrate its JSON when its shape changes. Switching persistence for existing aggregates needs a data migration.
+
+Each command that applies events writes one version before publication. A stale write fails with `ConcurrentAggregateChangeException`.
+Synchronous handlers see the saved record. Use a shared transaction for state and sinks. The events carry the subject and follow normal routes.
+An enabled event store inlet keeps them without stream versions. State storage alone works with the event store disabled.

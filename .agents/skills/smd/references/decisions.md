@@ -35,7 +35,8 @@
 | has no rules and no history worth keeping, such as a read position or a preference   | A `@CommandHandler` in `usecase` that writes through a driven port          |
 | is owned by another system                                                           | A `@CommandHandler` in `usecase` that calls a driven port                   |
 
-Aggregates require `smd.event-store.enabled=true`. A plain command handler that changes state that matters to others publishes an event through an injected
+Use event sourcing for replayable history. Enable `smd.event-store.enabled=true` for the starter's event store.
+Choose `stateStored(store)` for a current record and normal event publication. State storage alone needs no event store. A plain command handler that changes state that matters to others publishes an event through an injected
 `EventPublisher`.
 
 ### 4.3 Event delivery

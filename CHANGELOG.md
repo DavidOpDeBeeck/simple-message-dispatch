@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Select `stateStored(store)` per aggregate or as a fallback. The optional PostgreSQL store needs the [aggregate state migration](docs/state-stored-aggregates.md).
+  Commands still derive state from events and publish them through the ordinary event bus.
+
 - Breaking change for aggregates. Move imports to `app.dodb.smd.aggregate` and make every `@AggregateCommandHandler` a public static method.
   Move state into a nested `@AggregateState` record and put `@AggregateId` on its ID. Replace creation constructors with `void` handlers taking `AggregateCreator<State, E>`.
   Call `creator.create(event)` once to obtain a live context. The command bus returns the ID from the resulting state.
