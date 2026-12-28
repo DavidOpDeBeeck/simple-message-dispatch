@@ -21,6 +21,7 @@ Command, query, and event code intentionally stays symmetrical. Share code only 
 |------------------------------------------|--------------------------------------------------------------------|
 | `core/smd-api`                           | Messages, buses, handlers, channels, metadata, and framework ports |
 | `core/smd-serialization`                 | Event serialization, event type resolution, and Jackson support    |
+| `core/smd-aggregate`                     | Immutable aggregate state, event transitions and replay           |
 | `core/smd-event-store`                   | Aggregates, PostgreSQL event store, polling, retries, and tokens   |
 | `core/smd-event-store-test`              | Aggregate test fixture                                             |
 | `core/smd-test`                          | Framework-independent test support                                 |
