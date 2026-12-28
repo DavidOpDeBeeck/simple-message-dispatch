@@ -33,6 +33,11 @@ public class EventPublisherStub implements EventPublisher {
         events.add(eventMessage.payload());
     }
 
+    @Override
+    public void publishAll(List<? extends EventMessage<?>> messages) {
+        messages.forEach(this::publish);
+    }
+
     public List<Event> getEvents() {
         return events;
     }
