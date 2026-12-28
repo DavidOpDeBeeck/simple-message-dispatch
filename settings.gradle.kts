@@ -2,6 +2,7 @@ rootProject.name = "simple-message-dispatch"
 
 include("smd-api")
 include("smd-serialization")
+include("smd-aggregate")
 include("smd-event-store")
 include("smd-event-store-test")
 include("smd-test")
@@ -14,6 +15,7 @@ includeBuild("examples/ticket-service")
 
 project(":smd-api").projectDir = file("core/smd-api")
 project(":smd-serialization").projectDir = file("core/smd-serialization")
+project(":smd-aggregate").projectDir = file("core/smd-aggregate")
 project(":smd-event-store").projectDir = file("core/smd-event-store")
 project(":smd-event-store-test").projectDir = file("core/smd-event-store-test")
 project(":smd-test").projectDir = file("core/smd-test")
