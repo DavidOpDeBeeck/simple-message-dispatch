@@ -1,6 +1,7 @@
 package app.dodb.smd.aggregate;
 
 import app.dodb.smd.api.event.EventMessage;
+import app.dodb.smd.api.event.Subject;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -91,6 +92,14 @@ record AggregateModel<S extends Record>(Class<?> aggregateClass, String aggregat
         } catch (IllegalAccessException e) {
             throw new IllegalStateException("Failed to read @AggregateId: " + logMethod(idAccessor), e);
         }
+    }
+
+    Subject subject(S state) {
+        return subjectForId(aggregateId(state));
+    }
+
+    Subject subjectForId(Object aggregateId) {
+        return new Subject(aggregateType, aggregateId.toString());
     }
 
     S replay(S initial, List<EventMessage<?>> history) {
